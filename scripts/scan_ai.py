@@ -1,0 +1,1009 @@
+#!/usr/bin/env python3
+"""
+scan_ai.py — Bilingual AST-Aware AIGC Fingerprint & Register Guardrail Scanner.
+
+Zero third-party dependencies (Python 3.9+ standard library only).
+Supports .txt, .md (strips frontmatter/code/tables/math before prose metrics), and .docx.
+
+Detects:
+  1. Macro statistical fingerprints (sentence-length Burstiness CV, paragraph symmetry)
+  2. Chinese syntactic & template tells (动词+了 chains, X的Y与Z, stacked 的, 在…中 repeats,
+     进行+动词 clusters, clichés, trailing 从而/进而 chains)
+  3. English empirical LLM excess vocabulary (Kobak et al. 2024 / Liang et al. 2024)
+     & structural tells (not-X-but-Y, copula avoidance, staged run-ups, shallow -ing tails)
+  4. Formatting tells (decorative bold-colon lists, emoji headings, inline (1)(2)(3) chains)
+  5. Over-reduction guardrails (colloquial/slang drift & contractions in academic mode,
+     telegraph over-fragmentation, em-dash overuse)
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+from typing import Any
+
+
+# ─── Bilingual Lexical & Pattern Banks ──────────────────────────────────────
+
+ZH_HIGH_CLICHES = [
+    r"近年来[，,]?\s*随着.{2,25}(?:发展|进步|演进|普及|兴起)",
+    r"在.{2,20}的时代背景下",
+    r"综上所述[，,]",
+    r"总而言之[，,]",
+    r"由此可见[，,]",
+    r"值得注意的是[，,]",
+    r"需要指出的是[，,]",
+    r"不难发现[，,]",
+    r"毋庸置疑[，,]?",
+    r"毫无疑问[，,]?",
+    r"显而易见[，,]?",
+    r"不可否认[，,]?",
+    r"具有重要(?:的)?(?:理论|实践|现实|参考|指导|学术|工程|应用)(?:意义|价值|作用)",
+    r"(?:具有)?广阔的(?:应用|发展|市场)前景",
+    r"奠定了坚实(?:的)?基础",
+    r"标志着.{2,20}(?:新篇章|新阶段|新时代|里程碑)",
+    r"接下来[，,]?让我们(?:深入)?(?:探讨|剖析|看看|了解)",
+    r"以下是(?:你|您)需要(?:知道|了解|掌握)的",
+    r"希望这(?:对(?:你|您)有帮助|能帮到(?:你|您))",
+    r"^好问题[！!]",
+    r"(?:全方位|多维度|深层次).{0,6}(?:剖析|赋能|融合|协同)",
+    r"有机融合",
+    r"无缝衔接",
+]
+
+ZH_MEDIUM_TEMPLATES = [
+    r"(?:相关|已有|大量)研究(?:表明|指出|显示)[，,](?![^\n。！？]{0,25}\[\d+\])",
+    r"据统计[，,](?![^\n。！？]{0,25}\[\d+\])",
+    r"学界普遍认为[，,]",
+    r"众所周知[，,]",
+    r"尽管取得了.{2,20}但(?:本研究|本文|仍)存在(?:一定(?:的)?)?局限",
+    r"不是[^\n。！？；]{1,35}而是[^\n。！？；]{1,35}",
+    r"不仅(?:仅)?是[^\n。！？；]{1,30}更是[^\n。！？；]{1,35}",
+    r"从而[^\n。！？]{2,30}(?:进而|由此)[^\n。！？]{2,30}",
+    r"(?:此外|与此同时|另一方面)[，,]",
+]
+
+ZH_VERB_LE_RE = re.compile(
+    r"(?:研究|分析|探讨|考察|构建|建立|设计|提出|验证|证明|证实|表明|揭示|展示|呈现|"
+    r"实现|完成|开展|推动|促进|提升|优化|完善|改善|解决|突破|整合|融合|阐述|阐明)了"
+)
+
+ZH_PAIRED_DE_YU_RE = re.compile(
+    r"[\u4e00-\u9fff]{2,6}的[\u4e00-\u9fff]{2,6}与[\u4e00-\u9fff]{2,6}(?:的[\u4e00-\u9fff]{2,6})?"
+)
+
+ZH_ZAI_ZHONG_RE = re.compile(r"在[\u4e00-\u9fffA-Za-z0-9]{2,16}(?:中|过程中|背景下|条件下)[，,]?")
+ZH_JINXING_RE = re.compile(r"(?:对[^\n，。！？；]{1,18})?进行了?[\u4e00-\u9fff]{2,6}")
+
+ZH_COLLOQUIAL_ACADEMIC = {
+    "slang": [
+        "yyds", "绝绝子", "破防", "拿捏", "整活", "有梗", "离谱", "逆天", "炸裂",
+        "社死", "摆烂", "搞定", "踩坑", "翻车", "封神", "硬核", "谁懂啊", "手感",
+        "拉满", "真的强", "真的行", "没跑偏", "气死", "笑死", "乐死",
+    ],
+    "conversational": [
+        "说实话", "坦白讲", "老实说", "不瞒你说", "说白了", "讲真", "这事儿",
+        "这事的难度", "一点一点磨出来", "撑起来", "比表面看起来大得多", "说到底",
+        "归根结底就是", "我觉得", "我做的", "我想说",
+    ],
+    "light_colloquial": [
+        "麻烦来了", "说的就是", "改就是了", "跟着改就是了", "这下好了", "搞不好",
+        "搞不定", "说不准", "十有八九", "压根", "话又说回来", "问题来了",
+        "这么说吧", "怎么说呢", "多多少少", "多少有点", "答案其实很简单",
+    ],
+}
+
+# Kobak et al. (2024) & Liang et al. (2024) empirical LLM excess vocabulary
+EN_AI_VOCAB_HIGH = [
+    "delve", "delves", "delving", "delved",
+    "showcase", "showcases", "showcased", "showcasing",
+    "underscore", "underscores", "underscored", "underscoring",
+    "realm", "realms",
+    "intricate", "intricately", "intricacy", "intricacies",
+    "tapestry", "pivotal",
+    "meticulous", "meticulously", "meticulousness",
+    "commendable", "commendably",
+    "multifaceted", "nuanced",
+    "seamless", "seamlessly",
+    "unparalleled", "testament",
+    "garner", "garnered", "garnering",
+    "bolster", "bolstered", "bolstering",
+    "interplay",
+    "elucidate", "elucidates", "elucidating", "elucidation",
+    "noteworthy", "invaluable", "vibrant",
+]
+
+EN_AI_VOCAB_MID = [
+    "foster", "fostering", "fosters", "fostered",
+    "harness", "harnesses", "harnessing", "harnessed",
+    "leverage", "leverages", "leveraging", "leveraged",
+    "crucial", "comprehensive", "poised", "myriad", "plethora", "holistic",
+    "utilize", "utilizes", "utilized", "utilizing", "utilisation", "utilising",
+    "transformative", "groundbreaking", "cutting-edge",
+    "landscape", "navigate", "navigating", "journey",
+]
+
+EN_STRUCTURAL_PATTERNS = {
+    "negative_parallelism": (
+        "high",
+        re.compile(
+            r"\b(?:it(?:'s|\s+is)\s+)?not\s+(?:just|only|merely|simply)\b[^.!?\n]{1,80}\b(?:but|it(?:'s|\s+is)|—|--|;)\b",
+            re.IGNORECASE,
+        ),
+        "State the positive claim directly; drop strawman 'not just X, but Y' framing.",
+    ),
+    "staged_opener_or_closer": (
+        "high",
+        re.compile(
+            r"\b(?:let's\s+dive\s+in|here's\s+what\s+you\s+need\s+to\s+know|without\s+further\s+ado|"
+            r"at\s+its\s+core|the\s+real\s+question\s+is|let\s+that\s+sink\s+in|read\s+that\s+again|"
+            r"that\s+is\s+the\s+real\s+win|that\s+distinction\s+matters|i\s+hope\s+this\s+helps|"
+            r"great\s+question!|as\s+of\s+my\s+last\s+(?:training\s+)?update)\b",
+            re.IGNORECASE,
+        ),
+        "Remove staged run-ups, pseudo-profound aphorisms, one-line closers, and chat leftovers.",
+    ),
+    "copula_avoidance": (
+        "medium",
+        re.compile(
+            r"\b(?:serves|stands|functions|operates)\s+as\s+(?:a|an|the)\b|\bboasts\s+(?:a|an|over|more\s+than)\b",
+            re.IGNORECASE,
+        ),
+        "Prefer simple 'is', 'are', or 'has' over 'serves as' / 'stands as' / 'boasts'.",
+    ),
+    "shallow_ing_tail": (
+        "medium",
+        re.compile(
+            r",\s*(?:highlighting|underscoring|showcasing|fostering|reflecting|symbolizing|ensuring|cultivating)\b[^.!?\n]{3,70}[.!?]",
+            re.IGNORECASE,
+        ),
+        "Cut bolted-on '-ing' significance tails or convert verified mechanisms into a direct clause.",
+    ),
+    "inflated_significance": (
+        "high",
+        re.compile(
+            r"\b(?:marks\s+a\s+pivotal\s+(?:moment|milestone)|stands\s+as\s+a\s+testament|"
+            r"leaves\s+an\s+indelible\s+mark|the\s+future\s+looks\s+bright|exciting\s+times\s+lie\s+ahead|"
+            r"despite\s+these\s+challenges,\s+[^.!?\n]{3,45}\s+continues\s+to\s+thrive)\b",
+            re.IGNORECASE,
+        ),
+        "Drop inflated legacy/outlook applause and end on concrete facts.",
+    ),
+}
+
+EN_CONTRACTIONS_RE = [
+    re.compile(r"\b[A-Za-z]+n't\b", re.IGNORECASE),
+    re.compile(r"\b[A-Za-z]+'(?:re|ve|ll)\b", re.IGNORECASE),
+    re.compile(r"\b(?:it|that|there|here|what|let|who)'s\b", re.IGNORECASE),
+    re.compile(r"\bi'm\b", re.IGNORECASE),
+]
+
+EN_COLLOQUIAL_ACADEMIC = {
+    "slang": [
+        "gonna", "wanna", "kinda", "gotta", "lemme", "dunno", "y'all", "outta", "lotta",
+        "lol", "lmao", "omg", "tbh", "imo", "imho", "btw", "fyi", "no cap", "cringe",
+        "vibes", "low-key", "lowkey", "level up", "hit the books", "all-nighter",
+    ],
+    "conversational": [
+        "to be honest", "frankly speaking", "at the end of the day", "the thing is",
+        "when it comes to", "long story short", "pretty much", "you know", "i mean",
+        "think outside the box", "the bottom line is", "hands down", "no-brainer",
+        "game changer", "game-changer", "comes down to", "mind you",
+    ],
+    "light_colloquial": [
+        "a lot of", "lots of", "kind of", "sort of", "stuff",
+        "basically", "literally", "big deal", "super", "totally", "figure out",
+    ],
+}
+
+
+def _compile_word_list(words: list[str]) -> re.Pattern[str]:
+    escaped = sorted({re.escape(w) for w in words}, key=len, reverse=True)
+    return re.compile(r"\b(?:" + "|".join(escaped) + r")\b", re.IGNORECASE)
+
+
+EN_HIGH_VOCAB_RE = _compile_word_list(EN_AI_VOCAB_HIGH)
+EN_MID_VOCAB_RE = _compile_word_list(EN_AI_VOCAB_MID)
+EN_COLLOQ_RES = {cat: _compile_word_list(terms) for cat, terms in EN_COLLOQUIAL_ACADEMIC.items()}
+
+
+# ─── File Readers & Markdown AST Prose Extractor ────────────────────────────
+
+def read_docx_text(path: Path) -> str:
+    """Extract paragraph text from a .docx archive using stdlib zipfile + ElementTree."""
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            if "word/document.xml" not in zf.namelist():
+                raise ValueError(f"Invalid .docx file (missing word/document.xml): {path}")
+            xml_bytes = zf.read("word/document.xml")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Corrupted or invalid .docx archive: {path}") from exc
+
+    root = ET.fromstring(xml_bytes)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    paragraphs: list[str] = []
+    for p_elem in root.findall(".//w:body/w:p", ns):
+        texts = [t.text for t in p_elem.findall(".//w:t", ns) if t.text]
+        joined = "".join(texts).strip()
+        if joined:
+            paragraphs.append(joined)
+    return "\n\n".join(paragraphs)
+
+
+def strip_markdown_to_prose(raw_md: str) -> str:
+    """Strip non-prose AST blocks from Markdown so code/URLs/math never skew prose metrics."""
+    text = raw_md
+    # 1. Strip YAML frontmatter
+    text = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n?", "", text, flags=re.DOTALL)
+    # 2. Strip HTML comments
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    # 3. Strip fenced code blocks (``` or ~~~)
+    text = re.sub(r"^(?:```|~~~)[^\n]*\n.*?^(?:```|~~~)[ \t]*$", "", text, flags=re.MULTILINE | re.DOTALL)
+    # 4. Strip display math blocks ($$...$$ and \[...\])
+    text = re.sub(r"\$\$.*?\$\$", "", text, flags=re.DOTALL)
+    text = re.sub(r"\\\[.*?\\\]", "", text, flags=re.DOTALL)
+    # 5. Strip Markdown table lines and horizontal rules
+    text = re.sub(r"^[ \t]*\|.*\|[ \t]*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^[ \t]*(?:[-*_][ \t]*){3,}$", "", text, flags=re.MULTILINE)
+    # 6. Strip heading lines (headings are structural labels, not prose sentences)
+    text = re.sub(r"^[ \t]*#{1,6}[ \t]+.+$", "", text, flags=re.MULTILINE)
+    # 7. Replace image embeds ![alt](url) -> "" and links [label](url) -> label
+    text = re.sub(r"!\[[^\]]*\]\([^)\n]+\)", "", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)\n]+\)", r"\1", text)
+    # 8. Neutralize inline code and inline math with short placeholders
+    text = re.sub(r"(?<!`)`[^`\n]+`(?!`)", "CODE", text)
+    text = re.sub(r"(?<!\\)\$[^$\n]+(?<!\\)\$", "MATH", text)
+    # 9. Strip blockquote markers and list bullets while keeping sentence text
+    text = re.sub(r"^[ \t]*>[ \t]?", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]+", "", text, flags=re.MULTILINE)
+    # 10. Strip bold/italic wrappers
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"\*([^*]+)\*", r"\1", text)
+    return text.strip()
+
+
+def load_document(filepath: str) -> tuple[str, str, str]:
+    """Return (raw_text, prose_text, ext)."""
+    path = Path(filepath)
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {filepath}")
+    ext = path.suffix.lower()
+    if ext == ".docx":
+        raw = read_docx_text(path)
+        return raw, raw, ext
+    raw = path.read_text(encoding="utf-8")
+    if ext in {".md", ".markdown", ".mdx"}:
+        return raw, strip_markdown_to_prose(raw), ext
+    return raw, raw, ext
+
+
+# ─── Language, Mode & Segmentation Helpers ──────────────────────────────────
+
+def detect_language(text: str) -> str:
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    alnum = sum(1 for ch in text if ch.isalnum())
+    if alnum == 0:
+        return "zh"
+    return "zh" if (cjk / alnum) >= 0.12 else "en"
+
+
+def infer_mode(raw_text: str, requested_mode: str) -> str:
+    if requested_mode != "auto":
+        return requested_mode
+    academic_signals = [
+        r"\[\d+(?:\s*[-,–]\s*\d+)*\]",
+        r"\b(?:et\s+al\.|abstract|methodology|p\s*<\s*0\.0\d)\b",
+        r"(?:摘要|关键词|引言|文献综述|本研究|本文方法|实验结果|方差分析)",
+    ]
+    hits = sum(1 for pat in academic_signals if re.search(pat, raw_text, re.IGNORECASE))
+    if hits >= 2:
+        return "academic"
+    if "```" in raw_text or re.search(r"\b(?:API|CLI|JSON|HTTP|SQL|SDK)\b", raw_text):
+        return "technical"
+    return "general"
+
+
+def split_paragraphs(text: str) -> list[str]:
+    paras = re.split(r"\n\s*\n", text.strip())
+    return [p.strip() for p in paras if p.strip()]
+
+
+def split_sentences(text: str, lang: str) -> list[str]:
+    if lang == "zh":
+        parts = re.split(r"[。！？!?；;\n]+", text)
+        return [s.strip() for s in parts if len(re.sub(r"\W", "", s)) >= 2]
+    # Protect common abbreviations (et al., Fig., Eq., e.g., i.e., vs., Dr.)
+    protected = re.sub(
+        r"\b(et\s+al|Fig|Figs|Eq|Eqs|Dr|Prof|vs|e\.g|i\.e|cf|ca|approx)\.",
+        r"\1<DOT>",
+        text,
+        flags=re.IGNORECASE,
+    )
+    parts = re.split(r"(?<=[.!?])\s+|\n+", protected)
+    restored = [p.replace("<DOT>", ".").strip() for p in parts]
+    return [s for s in restored if len(s.split()) >= 2]
+
+
+def sentence_length(sent: str, lang: str) -> int:
+    if lang == "zh":
+        return len(re.sub(r"[，。！？；：、“”‘’（）【】《》\s,.!?;:\"'()\[\]-]", "", sent))
+    return len(sent.split())
+
+
+# ─── Core Multi-Dimensional Analyzer ────────────────────────────────────────
+
+def analyze_formatting_tells(raw_text: str) -> dict[str, Any]:
+    bold_colon_bullets = re.findall(
+        r"^[ \t]*(?:[-*+]|\d+\.)[ \t]+\*\*[^*\n]{1,45}[：:]\*\*[ \t]*\S",
+        raw_text,
+        flags=re.MULTILINE,
+    )
+    bold_colon_alt = re.findall(
+        r"^[ \t]*(?:[-*+]|\d+\.)[ \t]+\*\*[^*\n]{1,45}\*\*[：:][ \t]*\S",
+        raw_text,
+        flags=re.MULTILINE,
+    )
+    emoji_headings = re.findall(
+        r"^[ \t]*#{1,6}[ \t]+[^\w\s#`\"'(\[<]{1,3}[ \t]*.+$",
+        raw_text,
+        flags=re.MULTILINE,
+    )
+    inline_enum_runs = re.findall(
+        r"[（(]1[）)][^\n]{2,80}[（(]2[）)][^\n]{2,80}[（(]3[）)]",
+        raw_text,
+    )
+    # Heading echoed immediately in first line
+    heading_echoes = 0
+    for m in re.finditer(r"^#{1,6}[ \t]+(.+?)\s*\n+([^\n#>`|-]{3,90})", raw_text, flags=re.MULTILINE):
+        h_clean = re.sub(r"\W+", "", m.group(1).lower())
+        first_sent = re.split(r"[。！？.!?]", m.group(2))[0]
+        s_clean = re.sub(r"\W+", "", first_sent.lower())
+        if len(h_clean) >= 4 and len(s_clean) <= len(h_clean) * 2 + 8 and h_clean in s_clean:
+            heading_echoes += 1
+
+    total_bold_colon = len(bold_colon_bullets) + len(bold_colon_alt)
+    return {
+        "bold_colon_bullets": total_bold_colon,
+        "emoji_headings": len(emoji_headings),
+        "inline_enum_triads": len(inline_enum_runs),
+        "heading_echoes": heading_echoes,
+    }
+
+
+def analyze_burstiness_and_fragments(paragraphs: list[str], lang: str) -> dict[str, Any]:
+    lengths: list[int] = []
+    telegraph_paras = 0
+    long_sentences: list[str] = []
+    extreme_short_limit = 12 if lang == "zh" else 6
+    long_limit = 45 if lang == "zh" else 36
+
+    for para in paragraphs:
+        sents = split_sentences(para, lang)
+        p_lens = [sentence_length(s, lang) for s in sents]
+        lengths.extend(p_lens)
+        for s, slen in zip(sents, p_lens):
+            if slen > long_limit:
+                long_sentences.append(s[:60] + ("..." if len(s) > 60 else ""))
+
+        if len(p_lens) >= 3:
+            run = 0
+            for slen in p_lens:
+                if 0 < slen <= extreme_short_limit:
+                    run += 1
+                    if run >= 3:
+                        telegraph_paras += 1
+                        break
+                else:
+                    run = 0
+
+    unit = "chars" if lang == "zh" else "words"
+    if len(lengths) < 3:
+        return {
+            "sentence_count": len(lengths),
+            "avg_len": round(sum(lengths) / max(len(lengths), 1), 1) if lengths else 0.0,
+            "std_len": 0.0,
+            "cv": 0.0,
+            "unit": unit,
+            "risk": "insufficient_data",
+            "telegraph_fragment_paras": telegraph_paras,
+            "overlong_sentences": long_sentences,
+        }
+
+    avg_len = sum(lengths) / len(lengths)
+    variance = sum((x - avg_len) ** 2 for x in lengths) / len(lengths)
+    std_len = variance ** 0.5
+    cv = std_len / max(avg_len, 1.0)
+
+    if len(lengths) < 5:
+        risk = "medium" if cv < 0.22 else "low"
+    elif cv < 0.26:
+        risk = "high"
+    elif cv < 0.36:
+        risk = "medium"
+    else:
+        risk = "low"
+
+    return {
+        "sentence_count": len(lengths),
+        "avg_len": round(avg_len, 1),
+        "std_len": round(std_len, 1),
+        "cv": round(cv, 3),
+        "unit": unit,
+        "risk": risk,
+        "telegraph_fragment_paras": telegraph_paras,
+        "overlong_sentences": long_sentences[:10],
+    }
+
+
+def analyze_para_symmetry(paragraphs: list[str]) -> dict[str, Any]:
+    lens = [len(p) for p in paragraphs if len(p) >= 20]
+    if len(lens) < 3:
+        return {"symmetrical_runs": [], "risk": "low"}
+    runs: list[int] = []
+    cur = 0
+    for i in range(1, len(lens)):
+        dev = abs(lens[i] - lens[i - 1]) / max(lens[i - 1], 1)
+        if dev < 0.20:
+            cur += 1
+        else:
+            if cur >= 2:
+                runs.append(cur + 1)
+            cur = 0
+    if cur >= 2:
+        runs.append(cur + 1)
+    return {
+        "symmetrical_runs": runs,
+        "risk": "medium" if runs else "low",
+    }
+
+
+def analyze_dashes(paragraphs: list[str], lang: str) -> dict[str, Any]:
+    total = 0
+    over_limit_paras = 0
+    for para in paragraphs:
+        if lang == "zh":
+            cnt = para.count("——") + len(re.findall(r"\s--\s", para))
+        else:
+            cnt = para.count("—") + len(re.findall(r"\s--\s", para))
+        total += cnt
+        if cnt >= 2:
+            over_limit_paras += 1
+    return {
+        "total_em_dashes": total,
+        "over_limit_paras": over_limit_paras,
+        "risk": "high" if over_limit_paras > 0 else "low",
+    }
+
+
+def analyze_text(
+    raw_text: str,
+    prose_text: str | None = None,
+    mode: str = "auto",
+    lang: str = "auto",
+) -> dict[str, Any]:
+    prose = strip_markdown_to_prose(raw_text) if prose_text is None else prose_text
+    detected_lang = detect_language(prose or raw_text) if lang == "auto" else lang
+    resolved_mode = infer_mode(raw_text, mode)
+    paragraphs = split_paragraphs(prose)
+    issues: list[dict[str, Any]] = []
+    over_reduction_issues: list[dict[str, Any]] = []
+
+    def add_issue(
+        rule_id: str,
+        severity: str,
+        desc: str,
+        suggestion: str,
+        matches: list[str],
+        para_idx: int | None = None,
+        is_over_reduction: bool = False,
+    ) -> None:
+        entry = {
+            "rule_id": rule_id,
+            "severity": severity,
+            "paragraph": para_idx,
+            "description": desc,
+            "suggestion": suggestion,
+            "matches": matches[:8],
+            "count": len(matches),
+        }
+        if is_over_reduction:
+            over_reduction_issues.append(entry)
+        else:
+            issues.append(entry)
+
+    # 1. Macro stats
+    burst = analyze_burstiness_and_fragments(paragraphs, detected_lang)
+    if burst["risk"] == "high":
+        add_issue(
+            "low_burstiness",
+            "high",
+            f"Sentence lengths are overly uniform (CV={burst['cv']} < 0.26, avg={burst['avg_len']} {burst['unit']}).",
+            "Alternate medium-long mechanism clauses with concise judgments (target CV 0.40-0.55).",
+            [f"CV={burst['cv']}"],
+        )
+    elif burst["risk"] == "medium":
+        add_issue(
+            "low_burstiness",
+            "medium",
+            f"Sentence length variation is slightly flat (CV={burst['cv']}).",
+            "Merge closely linked short clauses or split multi-claim long sentences to vary rhythm.",
+            [f"CV={burst['cv']}"],
+        )
+
+    if burst["telegraph_fragment_paras"] > 0:
+        add_issue(
+            "telegraph_over_fragmentation",
+            "high",
+            f"Detected {burst['telegraph_fragment_paras']} paragraph(s) with >=3 consecutive ultra-short telegraph fragments.",
+            "Combine closely related fragments into complete, natural prose sentences.",
+            [f"{burst['telegraph_fragment_paras']} paragraph(s)"],
+            is_over_reduction=True,
+        )
+
+    if burst["overlong_sentences"]:
+        add_issue(
+            "overlong_sentences",
+            "medium",
+            f"Found {len(burst['overlong_sentences'])} bloated sentence(s) exceeding length comfort threshold.",
+            "Prune filler modifiers or split where a sentence carries two distinct propositions.",
+            burst["overlong_sentences"],
+        )
+
+    symmetry = analyze_para_symmetry(paragraphs)
+    if symmetry["symmetrical_runs"]:
+        add_issue(
+            "paragraph_symmetry",
+            "medium",
+            f"Consecutive paragraphs have nearly identical lengths (runs: {symmetry['symmetrical_runs']}).",
+            "Break mechanical paragraph symmetry by merging coupled points or separating caveats.",
+            [str(r) for r in symmetry["symmetrical_runs"]],
+        )
+
+    dashes = analyze_dashes(paragraphs, detected_lang)
+    if dashes["over_limit_paras"] > 0 and resolved_mode in {"academic", "technical"}:
+        add_issue(
+            "em_dash_overuse",
+            "high",
+            f"{dashes['over_limit_paras']} paragraph(s) contain >=2 em-dashes (total={dashes['total_em_dashes']}).",
+            "Keep at most 1 em-dash per paragraph; replace extras with commas, colons, parentheses, or periods.",
+            [f"{dashes['over_limit_paras']} paragraph(s)"],
+            is_over_reduction=True,
+        )
+    elif dashes["over_limit_paras"] > 0:
+        add_issue(
+            "em_dash_overuse",
+            "medium",
+            f"{dashes['over_limit_paras']} paragraph(s) use >=2 em-dashes.",
+            "Replace repetitive em-dashes unless matching an explicit author voice sample.",
+            [f"{dashes['over_limit_paras']} paragraph(s)"],
+        )
+
+    fmt = analyze_formatting_tells(raw_text)
+    if fmt["bold_colon_bullets"] >= 2:
+        add_issue(
+            "bold_colon_bullets",
+            "high",
+            f"Found {fmt['bold_colon_bullets']} decorative '- **Label:** ...' list items.",
+            "Convert decorative bold-label lists into cohesive prose unless writing an API/config reference.",
+            [f"{fmt['bold_colon_bullets']} items"],
+        )
+    if fmt["emoji_headings"] > 0:
+        add_issue(
+            "emoji_headings",
+            "medium",
+            f"Found {fmt['emoji_headings']} heading(s) decorated with emojis/icons.",
+            "Remove decorative emojis from headings.",
+            [f"{fmt['emoji_headings']} heading(s)"],
+        )
+    if fmt["inline_enum_triads"] > 0:
+        add_issue(
+            "inline_numbered_triads",
+            "high",
+            f"Found {fmt['inline_enum_triads']} inline '(1)...(2)...(3)...' symmetrical enumeration(s).",
+            "Unpack mechanical (1)(2)(3) inline lists into primary-vs-secondary or causal prose.",
+            [f"{fmt['inline_enum_triads']} triad(s)"],
+        )
+    if fmt["heading_echoes"] > 0:
+        add_issue(
+            "heading_echo_first_sentence",
+            "medium",
+            f"Found {fmt['heading_echoes']} section(s) where the opening line merely restates the heading.",
+            "Delete the redundant echo sentence and start directly with concrete content.",
+            [f"{fmt['heading_echoes']} section(s)"],
+        )
+
+    # 2. Paragraph-by-paragraph language-specific analysis
+    para_reports: list[dict[str, Any]] = []
+
+    for idx, para in enumerate(paragraphs, start=1):
+        p_high = 0
+        p_med = 0
+        p_notes: list[str] = []
+
+        if detected_lang == "zh":
+            # High clichés
+            cliche_hits: list[str] = []
+            for pat in ZH_HIGH_CLICHES:
+                cliche_hits.extend(m.group(0) for m in re.finditer(pat, para))
+            if cliche_hits:
+                p_high += len(cliche_hits)
+                p_notes.append(f"AI套话/拔高({len(cliche_hits)})")
+                add_issue(
+                    "zh_high_cliche",
+                    "high",
+                    "High-risk Chinese AIGC template or hollow cliché.",
+                    "Delete empty staging/applause and state the concrete mechanism, scope, or metric.",
+                    cliche_hits,
+                    para_idx=idx,
+                )
+
+            # Medium templates
+            med_hits: list[str] = []
+            for pat in ZH_MEDIUM_TEMPLATES:
+                med_hits.extend(m.group(0) for m in re.finditer(pat, para))
+            if med_hits:
+                p_med += len(med_hits)
+                p_notes.append(f"模板转折/模糊归因({len(med_hits)})")
+                add_issue(
+                    "zh_template_structure",
+                    "medium",
+                    "Chinese template transition, paired contrast, or unattributed authority.",
+                    "Replace mechanical connectors/contrasts with direct content logic or cited facts.",
+                    med_hits,
+                    para_idx=idx,
+                )
+
+            # Verb+了 chains
+            le_hits = [m.group(0) for m in ZH_VERB_LE_RE.finditer(para)]
+            if len(le_hits) >= 3 or (len(le_hits) >= 2 and len(para) < 90):
+                p_high += 1
+                p_notes.append(f"动词+了连用({len(le_hits)})")
+                add_issue(
+                    "zh_verb_le_chain",
+                    "high",
+                    f"Dense '动词+了' chain ({len(le_hits)} hits in paragraph {idx}).",
+                    "Rotate repairs: drop redundant '了', shift subject to data/object, or nominalize (do NOT turn all into '对…进行').",
+                    le_hits,
+                    para_idx=idx,
+                )
+
+            # X的Y与Z symmetrical noun pairs
+            de_yu_hits = [m.group(0) for m in ZH_PAIRED_DE_YU_RE.finditer(para)]
+            if len(de_yu_hits) >= 2:
+                p_high += 1
+                p_notes.append(f"X的Y与Z对偶({len(de_yu_hits)})")
+                add_issue(
+                    "zh_paired_de_yu_z",
+                    "high",
+                    f"Repeated 'X的Y与Z' symmetrical noun phrases ({len(de_yu_hits)} hits in paragraph {idx}).",
+                    "Break couplet symmetry into asymmetric clauses; avoid replacing with '既…也…'.",
+                    de_yu_hits,
+                    para_idx=idx,
+                )
+            elif len(de_yu_hits) == 1:
+                p_med += 1
+
+            # Stacked 的 (>=4 per sentence)
+            de_heavy_sents = [
+                s for s in split_sentences(para, "zh") if s.count("的") >= 4
+            ]
+            if de_heavy_sents:
+                p_med += len(de_heavy_sents)
+                p_notes.append(f"层叠'的'({len(de_heavy_sents)}句)")
+                add_issue(
+                    "zh_stacked_de",
+                    "medium",
+                    f"Sentence(s) with >=4 '的' modifiers in paragraph {idx}.",
+                    "Unpack nested pre-modifiers into two clauses and prune filler '一定的/相关的'.",
+                    de_heavy_sents,
+                    para_idx=idx,
+                )
+
+            # Repeated 在…中
+            zai_hits = [m.group(0) for m in ZH_ZAI_ZHONG_RE.finditer(para)]
+            if len(zai_hits) >= 2:
+                p_med += 1
+                p_notes.append(f"'在…中'复读({len(zai_hits)})")
+                add_issue(
+                    "zh_zai_zhong_repeat",
+                    "medium",
+                    f"Repeated '在…中' locative frames ({len(zai_hits)}x in paragraph {idx}).",
+                    "Drop redundant '在…中' wrappers and let the stage/scenario act directly as subject or topic.",
+                    zai_hits,
+                    para_idx=idx,
+                )
+
+            # 对…进行+动词 cluster (also catches bad repair substitution!)
+            jinxing_hits = [m.group(0) for m in ZH_JINXING_RE.finditer(para)]
+            if len(jinxing_hits) >= 2:
+                p_med += 1
+                p_notes.append(f"'进行+动词'堆叠({len(jinxing_hits)})")
+                add_issue(
+                    "zh_jinxing_dummy_verb",
+                    "medium",
+                    f"Clustered '对…进行+动词' nominalized verb frames ({len(jinxing_hits)}x in paragraph {idx}).",
+                    "Use direct transitive verbs ('测试系统' instead of '对系统进行测试').",
+                    jinxing_hits,
+                    para_idx=idx,
+                )
+
+            # Academic colloquial drift gate
+            if resolved_mode == "academic":
+                colloq_hits: list[str] = []
+                for terms in ZH_COLLOQUIAL_ACADEMIC.values():
+                    for term in terms:
+                        if term in para:
+                            colloq_hits.append(term)
+                if colloq_hits:
+                    p_high += len(colloq_hits)
+                    p_notes.append(f"口语化越界({len(colloq_hits)})")
+                    add_issue(
+                        "zh_academic_colloquial_drift",
+                        "high",
+                        f"Colloquial or internet slang detected in academic mode (paragraph {idx}).",
+                        "Revert immediately to formal scholarly prose (see references/register-contracts.md).",
+                        colloq_hits,
+                        para_idx=idx,
+                        is_over_reduction=True,
+                    )
+
+        else:
+            # English lexical & structural checks
+            hi_vocab = EN_HIGH_VOCAB_RE.findall(para)
+            if hi_vocab:
+                p_high += len(hi_vocab)
+                p_notes.append(f"high_ai_vocab({len(hi_vocab)})")
+                add_issue(
+                    "en_high_excess_vocab",
+                    "high",
+                    f"High-excess LLM fingerprint vocabulary in paragraph {idx} (Kobak/Liang Tier-1).",
+                    "Replace with plain, exact verbs and nouns (see references/en-patterns.md §6).",
+                    hi_vocab,
+                    para_idx=idx,
+                )
+
+            mid_vocab = EN_MID_VOCAB_RE.findall(para)
+            word_cnt = max(len(para.split()), 1)
+            if len(mid_vocab) >= 3 or (len(mid_vocab) / word_cnt * 1000 > 18 and len(mid_vocab) >= 2):
+                p_med += 1
+                p_notes.append(f"mid_ai_vocab_cluster({len(mid_vocab)})")
+                add_issue(
+                    "en_mid_vocab_cluster",
+                    "medium",
+                    f"Dense cluster of LLM-favored style words ({len(mid_vocab)} hits in paragraph {idx}).",
+                    "Prune buzzword clusters ('leverage/foster/crucial/utilize/landscape') unless literal domain terms.",
+                    mid_vocab,
+                    para_idx=idx,
+                )
+
+            for rule_id, (sev, regex, tip) in EN_STRUCTURAL_PATTERNS.items():
+                s_hits = [m.group(0) for m in regex.finditer(para)]
+                if s_hits:
+                    if sev == "high":
+                        p_high += len(s_hits)
+                    else:
+                        p_med += len(s_hits)
+                    p_notes.append(f"{rule_id}({len(s_hits)})")
+                    add_issue(
+                        f"en_{rule_id}",
+                        sev,
+                        f"English structural AI tell '{rule_id}' in paragraph {idx}.",
+                        tip,
+                        s_hits,
+                        para_idx=idx,
+                    )
+
+            if resolved_mode == "academic":
+                contractions: list[str] = []
+                for cre in EN_CONTRACTIONS_RE:
+                    contractions.extend(m.group(0) for m in cre.finditer(para))
+                if contractions:
+                    p_high += 1
+                    p_notes.append(f"contractions({len(contractions)})")
+                    add_issue(
+                        "en_academic_contractions",
+                        "high",
+                        f"Informal contractions found in English academic mode (paragraph {idx}).",
+                        "Expand all contractions ('do not', 'it is', 'cannot') in academic prose.",
+                        contractions,
+                        para_idx=idx,
+                        is_over_reduction=True,
+                    )
+
+                en_colloq: list[str] = []
+                for cre in EN_COLLOQ_RES.values():
+                    en_colloq.extend(cre.findall(para))
+                if en_colloq:
+                    p_high += len(en_colloq)
+                    p_notes.append(f"colloquial_drift({len(en_colloq)})")
+                    add_issue(
+                        "en_academic_colloquial_drift",
+                        "high",
+                        f"Colloquial idiom or slang detected in English academic mode (paragraph {idx}).",
+                        "Replace conversational phrasing with precise scholarly wording.",
+                        en_colloq,
+                        para_idx=idx,
+                        is_over_reduction=True,
+                    )
+
+        p_tier = "high" if p_high >= 2 or (p_high == 1 and p_med >= 2) else ("medium" if (p_high == 1 or p_med >= 2) else "low")
+        para_reports.append(
+            {
+                "paragraph": idx,
+                "risk": p_tier,
+                "high_signals": p_high,
+                "medium_signals": p_med,
+                "notes": p_notes,
+                "preview": para[:65].replace("\n", " ") + ("..." if len(para) > 65 else ""),
+            }
+        )
+
+    high_cnt = sum(1 for x in issues if x["severity"] == "high")
+    high_signal_hits = sum(x["count"] for x in issues if x["severity"] == "high")
+    med_cnt = sum(1 for x in issues if x["severity"] == "medium")
+    over_cnt = len(over_reduction_issues)
+
+    if high_cnt >= 2 or high_signal_hits >= 3 or (high_cnt >= 1 and med_cnt >= 2) or over_cnt > 0:
+        overall_risk = "high"
+    elif high_cnt >= 1 or med_cnt >= 2:
+        overall_risk = "medium"
+    else:
+        overall_risk = "low"
+
+    return {
+        "summary": {
+            "language": detected_lang,
+            "mode": resolved_mode,
+            "raw_chars": len(raw_text),
+            "prose_chars": len(prose),
+            "paragraphs": len(paragraphs),
+            "sentences": burst["sentence_count"],
+            "overall_risk": overall_risk,
+            "high_issues": high_cnt,
+            "medium_issues": med_cnt,
+            "over_reduction_issues": over_cnt,
+        },
+        "metrics": {
+            "burstiness": burst,
+            "paragraph_symmetry": symmetry,
+            "dashes": dashes,
+            "formatting": fmt,
+        },
+        "paragraph_triage": para_reports,
+        "ai_tell_issues": issues,
+        "over_reduction_warnings": over_reduction_issues,
+    }
+
+
+# ─── CLI Formatting ─────────────────────────────────────────────────────────
+
+def format_report(result: dict[str, Any]) -> str:
+    s = result["summary"]
+    b = result["metrics"]["burstiness"]
+    lines = [
+        "=" * 68,
+        "  DeAI Diagnostic Scan Report",
+        "=" * 68,
+        f"Language : {s['language'].upper()}   |   Register Mode : {s['mode']}",
+        f"Length   : {s['prose_chars']} prose chars ({s['paragraphs']} paragraphs, {s['sentences']} sentences)",
+        f"Burstiness CV : {b['cv']} (avg {b['avg_len']} {b['unit']}, std {b['std_len']}) -> [{b['risk'].upper()}]",
+        f"Overall Risk  : {s['overall_risk'].upper()} "
+        f"(High AI Tells: {s['high_issues']}, Medium: {s['medium_issues']}, "
+        f"Over-Reduction Alerts: {s['over_reduction_issues']})",
+        "",
+    ]
+
+    flagged_paras = [p for p in result["paragraph_triage"] if p["risk"] in {"high", "medium"}]
+    if flagged_paras:
+        lines.append("-" * 68)
+        lines.append("Paragraph Risk Triage (Focus rewrites on HIGH/MEDIUM; leave LOW intact):")
+        for p in flagged_paras:
+            tags = ", ".join(p["notes"]) if p["notes"] else "statistical rhythm"
+            lines.append(f"  [P{p['paragraph']} | {p['risk'].upper()}] {tags}")
+            lines.append(f"      \"{p['preview']}\"")
+        lines.append("")
+
+    if result["ai_tell_issues"]:
+        lines.append("-" * 68)
+        lines.append("Detected AI Fingerprints:")
+        for i, item in enumerate(result["ai_tell_issues"], start=1):
+            loc = f" (P{item['paragraph']})" if item["paragraph"] else ""
+            lines.append(f"  {i}. [{item['severity'].upper()}]{loc} {item['rule_id']}: {item['description']}")
+            lines.append(f"     Matches : {item['matches']}")
+            lines.append(f"     Fix     : {item['suggestion']}")
+        lines.append("")
+
+    if result["over_reduction_warnings"]:
+        lines.append("-" * 68)
+        lines.append("OVER-REDUCTION / REGISTER VIOLATIONS (Must Revert Before Delivery!):")
+        for i, item in enumerate(result["over_reduction_warnings"], start=1):
+            loc = f" (P{item['paragraph']})" if item["paragraph"] else ""
+            lines.append(f"  !{i}. [GATE]{loc} {item['rule_id']}: {item['description']}")
+            lines.append(f"     Matches : {item['matches']}")
+            lines.append(f"     Action  : {item['suggestion']}")
+        lines.append("")
+
+    if not result["ai_tell_issues"] and not result["over_reduction_warnings"]:
+        lines.append("Clean: No significant AI structural tells or register violations detected.")
+
+    lines.append("=" * 68)
+    return "\n".join(lines)
+
+
+def configure_stdio() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    elif sys.platform == "win32":
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+
+def main() -> int:
+    configure_stdio()
+    parser = argparse.ArgumentParser(
+        description="DeAI bilingual AST-aware AIGC fingerprint & register scanner."
+    )
+    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, or .docx file")
+    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, or .docx file")
+    parser.add_argument("--text", "-t", help="Inline text string to scan")
+    parser.add_argument(
+        "--mode",
+        choices=["auto", "academic", "technical", "general"],
+        default="auto",
+        help="Target register contract (default: auto)",
+    )
+    parser.add_argument(
+        "--lang",
+        choices=["auto", "zh", "en"],
+        default="auto",
+        help="Language override (default: auto)",
+    )
+    parser.add_argument("--json", action="store_true", help="Output full structured JSON")
+    parser.add_argument("--quiet", action="store_true", help="Output compact JSON summary only")
+    parser.add_argument(
+        "--fail-on-high",
+        action="store_true",
+        help="Exit with code 1 if high-severity tells or over-reduction violations exist (for CI)",
+    )
+    args = parser.parse_args()
+
+    target_file = args.opt_file or args.positional_file
+    if target_file:
+        try:
+            raw_text, prose_text, _ = load_document(target_file)
+        except Exception as exc:
+            print(f"Error loading file: {exc}", file=sys.stderr)
+            return 2
+    elif args.text is not None:
+        raw_text = args.text
+        prose_text = strip_markdown_to_prose(raw_text)
+    elif not sys.stdin.isatty():
+        raw_text = sys.stdin.read()
+        prose_text = strip_markdown_to_prose(raw_text)
+    else:
+        parser.print_help()
+        return 2
+
+    result = analyze_text(raw_text, prose_text=prose_text, mode=args.mode, lang=args.lang)
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.quiet:
+        print(json.dumps(result["summary"], ensure_ascii=False))
+    else:
+        print(format_report(result))
+
+    if args.fail_on_high:
+        s = result["summary"]
+        if s["high_issues"] > 0 or s["over_reduction_issues"] > 0:
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

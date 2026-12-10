@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "deai",
+  "owner": {
+    "name": "pingwenchao", "url": "https://github.com/pingwenchao"
+  },
+  "description": "Install deai as a Claude Code plugin for bilingual AIGC rate reduction and prose humanizing.",
+  "plugins": [
+    {
+      "name": "deai",
+      "source": "./",
+      "description": "Reduce AIGC detection rates and remove AI writing patterns across Chinese and English prose while preserving facts, data, citations, and register.",
+      "license": "MIT",
+      "keywords": [
+        "deai",
+        "humanizer",
+        "aigc",
+        "academic-writing",
+        "editing"
+      ]
+    }
+  ]
+}

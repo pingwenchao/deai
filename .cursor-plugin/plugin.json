@@ -1,0 +1,18 @@
+{
+  "name": "deai",
+  "description": "Reduce AIGC detection rates and remove AI writing patterns across Chinese and English prose while preserving facts, data, citations, and register.",
+  "version": "1.0.0",
+  "author": {
+    "name": "pingwenchao", "url": "https://github.com/pingwenchao"
+  },
+  "license": "MIT",
+  "keywords": [
+    "deai",
+    "humanizer",
+    "aigc",
+    "academic-writing",
+    "editing",
+    "chinese",
+    "english"
+  ]
+}

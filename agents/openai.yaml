@@ -1,0 +1,4 @@
+interface:
+  display_name: "DeAI (降AI率 / 去AI味)"
+  short_description: "Bilingual AIGC rate reducer & humanizer with register and fact guardrails"
+  default_prompt: "Use $deai to scan, rewrite, and verify this text so it lowers AIGC tells while keeping every fact, number, citation, and register intact."

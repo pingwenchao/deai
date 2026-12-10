@@ -1,0 +1,94 @@
+# DeAI — Bilingual AIGC Rate Reducer & Prose Humanizer Skill
+
+[简体中文](./README.md) | **English**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
+[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
+
+**DeAI** is an open-source Agent Skill that reduces AIGC detection rates and removes AI writing patterns across **English and Chinese** prose—built for Claude Code, OpenAI Codex, Antigravity, Cursor, Windsurf, Gemini CLI, and any agent supporting `SKILL.md`.
+
+Unlike prompt-only humanizers that accidentally inject slang into research papers or silently drop citations and metrics, DeAI pairs **multi-register style contracts** (`academic`, `technical`, `general`) with a **zero-dependency Python diagnostic & before/after verification toolchain** supporting `.txt`, `.md` (AST-aware), and `.docx` out of the box.
+
+---
+
+## Before & After
+
+> **Before (AI-generated academic/technical draft):**
+> Let's dive in! In the rapidly evolving landscape of distributed storage, RocksDB serves as a pivotal engine. It's not just a key-value store; it's a testament to meticulous engineering, showcasing seamless compaction and underscoring a 23% latency reduction [12] across 128 threads. Let that sink in.
+
+> **After (DeAI — `--mode technical` / `academic`):**
+> RocksDB is an embedded key-value store built on log-structured merge trees. Background compaction cuts tail latency by 23% [12] across 128 concurrent threads without blocking foreground reads.
+
+---
+
+## Key Differentiators
+
+1. **Multi-Register Contracts (Lowering AI Scores $\neq$ Slang or Choppy Fragments)**
+   - Enforces distinct guardrails for **`academic`** (SCI/Turnitin/CNKI/CQVIP — zero contractions, zero colloquial drift, unified terminology, valid passive preservation in *Methods*), **`technical`** (engineering docs & PRs — decision-first, 100% code/CLI/link AST preservation), and **`general`** (essays & blogs — voice-sample calibration).
+2. **Zero Hallucination & Protected-Span Locking**
+   - Never invents fake dataset breakdowns, lab anomalies, or citations to "sound human." Preserves epistemic certainty (`may` never becomes `proves`; correlation never becomes causation).
+3. **Zero-Dependency Dual CLI Toolchain (`scripts/`)**
+   - `scan_ai.py`: AST-aware prose extraction for Markdown & native stdlib `.docx` reading; measures sentence-length Burstiness (`CV`), paragraph symmetry, Kobak/Liang high-excess English vocabulary, Chinese micro-syntactic tells, and **over-reduction alarms** (slang drift, contractions, telegraph fragmentation).
+   - `verify_rewrite.py`: Audits `original` vs. `rewritten` files to guarantee **zero dropped or hallucinated numbers/citations**, **100% intact Markdown code/math/links**, structural edit depth, and quantified AI-tell reduction.
+
+---
+
+## Installation
+
+Replace `pingwenchao` with your GitHub handle (or clone URL):
+
+### Universal (`npx skills`)
+```bash
+npx skills add pingwenchao/deai --global --agent '*'
+```
+
+### Claude Code
+```text
+/plugin marketplace add pingwenchao/deai
+/plugin install deai@deai
+```
+
+### Antigravity / Codex / Cursor / pi
+```bash
+# Antigravity (Global)
+git clone https://github.com/pingwenchao/deai.git ~/.gemini/config/skills/deai
+
+# OpenAI Codex
+git clone https://github.com/pingwenchao/deai.git ~/.agents/skills/deai
+
+# Cursor
+git clone https://github.com/pingwenchao/deai.git ~/.cursor/skills/deai
+
+# pi
+pi install git:github.com/pingwenchao/deai
+```
+
+---
+
+## Standalone CLI Usage
+
+```bash
+# 1. Scan a .txt, .md, or .docx file for AI fingerprints & register violations
+python scripts/scan_ai.py manuscript.docx --mode academic
+
+# 2. Verify a rewrite preserves every number, citation, code block, and link
+python scripts/verify_rewrite.py original.md rewritten.md --mode academic
+
+# 3. Run package manifest validation & unit tests
+python scripts/validate_package.py
+python -m unittest discover -s tests -v
+```
+
+---
+
+## Empirical & Community References
+
+- Wikipedia WikiProject AI Cleanup, [*Signs of AI writing*](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing)
+- Kobak et al. (2024), [*Delving into ChatGPT usage in academic writing through excess vocabulary*](https://arxiv.org/abs/2406.07016)
+- Liang et al. (2024), [*Mapping the Increasing Use of LLMs in Scientific Papers*](https://arxiv.org/abs/2404.01268)
+- El Attar et al. (2026), [*A Systematic Analysis of Linguistic Features in AI-Generated English Text Detection Across Domains and Models*](https://arxiv.org/abs/2606.04177)
+
+## License
+
+[MIT](./LICENSE)

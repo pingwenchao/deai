@@ -1,0 +1,207 @@
+# DeAI — 中英双语降 AI 率与自然文风重构 Skill
+
+**简体中文** | [English](./README.en.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
+[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
+
+**DeAI** 是一个面向 AI 编程与写作智能体（Claude Code、Codex、Antigravity、Cursor、Windsurf、Gemini CLI 等）的开源 **降 AIGC 检测率 & 去 AI 味** Skill。
+
+它融合了主流 AIGC 检测器（知网 3.0、维普、万方、Turnitin、GPTZero）的统计与句法指纹研究，以及 Wikipedia *Signs of AI writing* 与 PubMed/arXiv 超额词汇实证成果，配备**零第三方依赖的双核 Python 诊断与保真验收工具链**——在打散 AI 模板骨架的同时，**100% 锁死事实数据、文献引用、代码块与目标文体语域**。
+
+---
+
+## 改写效果直观对比
+
+### 场景 1：中文学术论文（知网 / 维普模式 —— 破除模板且严禁口语化）
+
+> **改写前（典型高风险 AI 腔）：**
+> 近年来，随着深度学习技术的飞速发展，城市交通信号控制受到了广泛关注。本文构建了状态感知强化学习网络，探讨了奖励函数权重的影响，验证了所提方法的有效性。实验结果表明，该方法具有以下优点：（1）平均等待时间降低了 23%[12]；（2）参数规模小；（3）泛化能力强。综上所述，本研究具有重要的理论意义和广阔的应用前景。
+
+> **❌ 常见劣质降重（滑向口语与电报体，机审虽降但导师一票否决）：**
+> 这几年深度学习火得不行。说白了，我们一步步磨出了一套强化学习配时方案。一跑仿真就发现这方法真的强——等待时间直接砍了 23%[12]！参数还少。泛化也稳。
+
+> **✅ DeAI 改写后（结构重构 + 句长错落 + 严守学术书面语域 + 引用数字零丢失）：**
+> 固定周期配时难以适应平峰车流波动，常造成绿灯空放与排队积压。本文转而采用强化学习在线调控绿灯时长。模型将实时队列长度与到达率编码为状态输入，并考察奖励权重对策略收敛的影响。仿真显示，该方案在压缩参数规模的同时保持了跨路网稳定，车辆平均等待时间缩短 23%[12]。
+
+### 场景 2：英文 SCI / 技术文章（Turnitin / GPTZero 模式）
+
+> **Before (AI-sounding):**
+> Let's dive in! In the rapidly evolving landscape of distributed storage, RocksDB serves as a pivotal engine. It's not just a key-value store; it's a testament to meticulous engineering, showcasing seamless compaction and underscoring robust write throughput across 128 threads.
+
+> **After (DeAI):**
+> RocksDB is an embedded key-value store built around log-structured merge trees. Background compaction keeps write throughput steady across 128 concurrent threads without blocking foreground reads.
+
+---
+
+## 为什么做 DeAI？（解决现有工具的三大痛点）
+
+1. **拒绝「降重 = 口语化 / 切碎句」**
+   大模型被要求“写得像人”时，默认会塞入 `说白了`、`踩坑`、`at the end of the day`、大量破折号或 6 字一句的电报体。DeAI 内置 **三大文体语域合同**（`academic` 学术论文 / `technical` 技术文档 / `general` 通用文章）与反向门禁，语域规范优先级高于修改率指标。
+2. **拒绝「以套话替套话」与「捏造实验细节」**
+   许多降重规则把所有 `研究了/分析了` 机械替换成 `对……进行了研究`，或教模型插入 `值得注意的是`、甚至编造原文没有的实验异常值。DeAI 强制执行**修法轮换矩阵**与**零幻觉铁律**。
+3. **独创「改前扫描 + 改后双盲保真验收」零依赖闭环**
+   仅使用 Python 标准库（无需 `pip install`），原生解析 `.txt`、`.md`（自动剥离代码块/公式/链接再算句长，零误报）与 `.docx` Word 论文，自动核对改写前后**所有数字、百分比、文献角标 `[12]`、代码块与标题锚点零丢失、零编造**。
+
+---
+
+## 一键安装
+
+将下方命令中的 `pingwenchao` 替换为你的 GitHub 用户名（或克隆本地仓库路径）：
+
+### 1. 通用安装（Skills CLI：支持 Claude Code / Codex / Gemini CLI / Windsurf / Copilot）
+
+```bash
+npx skills add pingwenchao/deai --global --agent '*'
+```
+
+### 2. Claude Code
+
+```text
+/plugin marketplace add pingwenchao/deai
+/plugin install deai@deai
+```
+或直接克隆到技能目录：
+```bash
+git clone https://github.com/pingwenchao/deai.git ~/.claude/skills/deai
+```
+
+### 3. Antigravity
+
+```bash
+# 全局安装（对所有工作区生效）
+git clone https://github.com/pingwenchao/deai.git ~/.gemini/config/skills/deai
+
+# 或项目级安装
+git clone https://github.com/pingwenchao/deai.git .agents/skills/deai
+```
+
+### 4. OpenAI Codex / Cursor / pi
+
+```bash
+# Codex
+git clone https://github.com/pingwenchao/deai.git ~/.agents/skills/deai
+
+# Cursor
+git clone https://github.com/pingwenchao/deai.git ~/.cursor/skills/deai
+
+# pi
+pi install git:github.com/pingwenchao/deai
+```
+
+### 5. Claude.ai / Claude Desktop 网页与桌面端
+点击 GitHub 页面右上角 **Code → Download ZIP**，在设置（Settings → Skills）中直接上传 ZIP 包即可。
+
+---
+
+## 使用方式
+
+### 基础调用（直接粘贴文本）
+
+```text
+/deai
+
+请按学术论文模式降低下面这段文字的 AI 率：
+[粘贴你的文本]
+```
+
+### 文件直改模式（自动保护代码、公式、链接与标题结构）
+
+```text
+请用 deai 改写 docs/architecture.md 中的正文，保持技术文档风格，不要改动代码块和标题锚点。
+```
+（同样支持直接传入 `.docx` Word 稿件路径进行扫描诊断！）
+
+### 检测报告驱动模式（只改高/中风险段，保护已过关段落）
+
+```text
+这是我的知网/Turnitin AIGC 检测报告和高风险段落（标红 88%，标黄 52%），请用 deai 按风险分级精准改写：
+[粘贴段落与对应风险值]
+```
+
+### 作者声音克隆（附带个人样本）
+
+```text
+/deai
+
+以下两段是我以前亲手写的文章（仅作句长、标点与语气参考，不要搬用里面的事实）：
+[粘贴 1-2 段你的真实旧作]
+
+请按我的写作习惯改写下面这段 AI 初稿：
+[粘贴待改写文本]
+```
+
+---
+
+## 零依赖命令行工具链（可独立运行或接入 CI）
+
+### 1. 诊断扫描器：`scripts/scan_ai.py`
+
+支持中文与英文自动识别、Markdown AST 剥离、`.docx` 免依赖直读、段落级风险分级（High / Medium / Low）以及**过度口语化/电报体反向报警**：
+
+```bash
+# 扫描 Markdown / TXT / DOCX 文件
+python scripts/scan_ai.py paper.docx --mode academic
+
+# 扫描单段字符串并输出 JSON
+python scripts/scan_ai.py --text "近年来，随着技术的飞速发展..." --mode academic --json
+```
+
+### 2. 改写双盲验收器：`scripts/verify_rewrite.py`
+
+对比 `原稿` 与 `改写稿`，自动审计：**数字与百分比是否 100% 守恒（防漏数据 & 防编造数据）**、**文献引用 `[12]` / `(Zhang et al., 2024)` 是否完整**、**Markdown 代码/公式/URL 是否零破坏**、**真实结构修改率**以及**前后 AI 风险下降幅度**：
+
+```bash
+python scripts/verify_rewrite.py original.md rewritten.md --mode academic
+```
+
+---
+
+## 仓库目录结构
+
+```text
+deai/
+├── SKILL.md                          # 核心指令引擎（渐进式披露入口）
+├── README.md                         # 中文说明文档
+├── README.en.md                      # 英文说明文档
+├── CHANGELOG.md                      # 版本记录
+├── LICENSE                           # MIT 开源协议
+├── references/                       # 按需加载的深度知识库
+│   ├── register-contracts.md         # 学术/技术/通用三大语域合同与三级对照标尺
+│   ├── protected-spans.md            # 7 类禁改受保护片段与确定度保真规范
+│   ├── zh-patterns.md                # 中文 20 类高危 AIGC 模式、修法轮换与保留边界
+│   ├── en-patterns.md                # 英文 20 类高危模式（含 Kobak/Liang 超额词表）
+│   ├── academic-sections.md          # 论文全章节（摘要/引言/综述/方法/实验/结论/答辩稿）破局指南
+│   └── detector-principles.md        # 知网 3.0 / 维普 / Turnitin / GPTZero / 水印原理护栏
+├── scripts/                          # 零第三方依赖 Python 标准库工具链
+│   ├── scan_ai.py                    # 双语 AST 感知 AIGC 指纹与语域越界扫描器
+│   ├── verify_rewrite.py             # 改前改后事实保真、结构修改率与风险对比验收器
+│   └── validate_package.py           # 跨平台插件清单与文档链接完整性校验脚本
+├── evals/
+│   └── benchmark.md                  # 双向评测基准（SF 该改 / SNF 防误杀与防口语化）
+├── tests/
+│   └── test_deai.py                  # 扫描器、验收器与 .docx/.md 解析单元测试
+├── .claude-plugin/                   # Claude Code 插件市场清单
+├── .cursor-plugin/                   # Cursor 插件清单
+├── agents/openai.yaml                # OpenAI Codex UI 元数据
+└── .github/workflows/ci.yml          # Ubuntu / Windows / macOS 全平台自动化测试流
+```
+
+---
+
+## 研究参考与致谢
+
+本项目的规则边界与词频模型参考了以下公开实证研究与开源社区探索：
+
+- **Wikipedia WikiProject AI Cleanup**: [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing)
+- **Kobak et al. (2024)**: *Delving into ChatGPT usage in academic writing through excess vocabulary* ([arXiv:2406.07016](https://arxiv.org/abs/2406.07016), 1400 万篇 PubMed 摘要词频分析)
+- **Liang et al. (2024)**: *Mapping the Increasing Use of LLMs in Scientific Papers* ([arXiv:2404.01268](https://arxiv.org/abs/2404.01268), 95 万篇学术论文跟踪)
+- **El Attar et al. (2026)**: *A Systematic Analysis of Linguistic Features in AI-Generated English Text Detection Across Domains and Models* ([arXiv:2606.04177](https://arxiv.org/abs/2606.04177))
+- 开源社区先驱项目启发：[blader/humanizer](https://github.com/blader/humanizer)、[op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)、[xiaofenggan01/aigc-reduce](https://github.com/xiaofenggan01/aigc-reduce)、[meisijiya/DownAI_SKILL](https://github.com/meisijiya/DownAI_SKILL)、[imSuYuan/aigc-reducer-skill](https://github.com/imSuYuan/aigc-reducer-skill)
+
+> **免责声明**：DeAI 旨在帮助真实作者消除大模型润色或辅助写作留下的机械模板痕迹、降低优质规范文本在检测器上的假阳性误判，并守护学术与工程文档的事实准确性。请遵守所在机构或期刊关于生成式 AI 辅助写作的披露与学术诚信规范。
+
+## License
+
+[MIT](./LICENSE)
