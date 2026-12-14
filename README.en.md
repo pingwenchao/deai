@@ -3,6 +3,7 @@
 [简体中文](./README.md) | **English**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Version](https://img.shields.io/badge/version-2.0.0-informational.svg)](./CHANGELOG.md)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
 
@@ -36,7 +37,7 @@ Unlike prompt-only humanizers that accidentally inject slang into research paper
 
 ## Installation
 
-Replace `pingwenchao` with your GitHub handle (or clone URL):
+Install directly for your preferred Agent platform:
 
 ### Universal (`npx skills`)
 ```bash
@@ -88,6 +89,7 @@ python -m unittest discover -s tests -v
 - Kobak et al. (2024), [*Delving into ChatGPT usage in academic writing through excess vocabulary*](https://arxiv.org/abs/2406.07016)
 - Liang et al. (2024), [*Mapping the Increasing Use of LLMs in Scientific Papers*](https://arxiv.org/abs/2404.01268)
 - El Attar et al. (2026), [*A Systematic Analysis of Linguistic Features in AI-Generated English Text Detection Across Domains and Models*](https://arxiv.org/abs/2606.04177)
+- Open-source flagship references: [blader/humanizer](https://github.com/blader/humanizer), [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)
 
 ## License
 
