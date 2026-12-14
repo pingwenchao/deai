@@ -24,13 +24,13 @@ Unlike prompt-only humanizers that accidentally inject slang into research paper
 
 ## Key Differentiators
 
-1. **Multi-Register Contracts (Lowering AI Scores $\neq$ Slang or Choppy Fragments)**
-   - Enforces distinct guardrails for **`academic`** (SCI/Turnitin/CNKI/CQVIP — zero contractions, zero colloquial drift, unified terminology, valid passive preservation in *Methods*), **`technical`** (engineering docs & PRs — decision-first, 100% code/CLI/link AST preservation), and **`general`** (essays & blogs — voice-sample calibration).
+1. **Multi-Register Contracts & Anti-Compression Guardrails (Turnitin-Calibrated)**
+   - Enforces distinct guardrails for **`academic`** (SCI/Turnitin/CNKI/CQVIP — zero contractions, zero colloquial drift, unified terminology, mixed present-perfect/passive voice, and **anti-hyper-compression** so rewrites keep natural function-word scaffolding instead of triggering Turnitin's AI-paraphrase classifier), **`technical`** (engineering docs & PRs — decision-first, 100% code/CLI/link AST preservation), and **`general`** (essays & blogs — voice-sample calibration).
 2. **Zero Hallucination & Protected-Span Locking**
    - Never invents fake dataset breakdowns, lab anomalies, or citations to "sound human." Preserves epistemic certainty (`may` never becomes `proves`; correlation never becomes causation).
-3. **Zero-Dependency Dual CLI Toolchain (`scripts/`)**
-   - `scan_ai.py`: AST-aware prose extraction for Markdown & native stdlib `.docx` reading; measures sentence-length Burstiness (`CV`), paragraph symmetry, Kobak/Liang high-excess English vocabulary, Chinese micro-syntactic tells, and **over-reduction alarms** (slang drift, contractions, telegraph fragmentation).
-   - `verify_rewrite.py`: Audits `original` vs. `rewritten` files to guarantee **zero dropped or hallucinated numbers/citations**, **100% intact Markdown code/math/links**, structural edit depth, and quantified AI-tell reduction.
+3. **Zero-Dependency Dual CLI Toolchain + Human-in-the-Loop Workflow (`scripts/`)**
+   - `scan_ai.py`: AST-aware prose extraction for Markdown & native stdlib `.docx` reading; measures sentence-length Burstiness (`CV`), paragraph symmetry, Kobak/Liang high-excess English vocabulary, LLM compression verbs & participial `-ing` tails, Chinese micro-syntactic tells, and **over-reduction alarms**.
+   - `verify_rewrite.py`: Audits `original` vs. `rewritten` files (including after your final human phrasing pass) to guarantee **zero dropped or hallucinated numbers/citations**, **100% intact Markdown code/math/links**, structural edit depth, and anti-compression checks.
 
 ---
 

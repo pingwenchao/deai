@@ -272,8 +272,58 @@ def verify_pair(
     )
 
     mod_metrics = compute_modification_metrics(orig_prose, rew_prose, resolved_lang)
+    over_reduction_warnings = list(after_scan["over_reduction_warnings"])
     over_red_cnt = after_scan["summary"]["over_reduction_issues"]
+
+    if resolved_lang == "en" and resolved_mode in {"academic", "technical"}:
+        after_en = after_scan["metrics"].get("en_style_signals", {})
+        fwr_after = after_en.get("function_word_ratio", 1.0)
+        if mod_metrics["length_change_pct"] < -15.0 and fwr_after < 0.22:
+            over_reduction_warnings.append(
+                {
+                    "rule_id": "en_over_compressed_rewrite",
+                    "severity": "high",
+                    "paragraph": None,
+                    "description": (
+                        f"English rewrite shrank by {mod_metrics['length_change_pct']:+.1f}% with "
+                        f"telegraphic function-word ratio ({fwr_after} < 0.22), a strong Turnitin AI-paraphrase trigger."
+                    ),
+                    "suggestion": "Restore natural articles, prepositions, and explicit finite clauses without shrinking prose >12%.",
+                    "matches": [
+                        f"length_delta={mod_metrics['length_change_pct']:+.1f}%",
+                        f"function_word_ratio={fwr_after}",
+                    ],
+                    "count": 1,
+                }
+            )
+            over_red_cnt += 1
+
     passed_all = spans_passed and (over_red_cnt == 0)
+
+    ai_risk_comparison: dict[str, Any] = {
+        "overall_risk": {
+            "before": before_scan["summary"]["overall_risk"],
+            "after": after_scan["summary"]["overall_risk"],
+        },
+        "high_issues": {
+            "before": before_scan["summary"]["high_issues"],
+            "after": after_scan["summary"]["high_issues"],
+        },
+        "medium_issues": {
+            "before": before_scan["summary"]["medium_issues"],
+            "after": after_scan["summary"]["medium_issues"],
+        },
+        "burstiness_cv": {
+            "before": before_scan["metrics"]["burstiness"]["cv"],
+            "after": after_scan["metrics"]["burstiness"]["cv"],
+        },
+        "over_reduction_issues_after": over_red_cnt,
+    }
+    if resolved_lang == "en":
+        ai_risk_comparison["function_word_ratio"] = {
+            "before": before_scan["metrics"].get("en_style_signals", {}).get("function_word_ratio"),
+            "after": after_scan["metrics"].get("en_style_signals", {}).get("function_word_ratio"),
+        }
 
     return {
         "verdict": "PASSED" if passed_all else "FAILED_GUARDRAILS",
@@ -289,29 +339,11 @@ def verify_pair(
             "markdown_ast_preserved": ast_checks,
         },
         "modification_metrics": mod_metrics,
-        "ai_risk_comparison": {
-            "overall_risk": {
-                "before": before_scan["summary"]["overall_risk"],
-                "after": after_scan["summary"]["overall_risk"],
-            },
-            "high_issues": {
-                "before": before_scan["summary"]["high_issues"],
-                "after": after_scan["summary"]["high_issues"],
-            },
-            "medium_issues": {
-                "before": before_scan["summary"]["medium_issues"],
-                "after": after_scan["summary"]["medium_issues"],
-            },
-            "burstiness_cv": {
-                "before": before_scan["metrics"]["burstiness"]["cv"],
-                "after": after_scan["metrics"]["burstiness"]["cv"],
-            },
-            "over_reduction_issues_after": over_red_cnt,
-        },
+        "ai_risk_comparison": ai_risk_comparison,
         "remaining_high_tells": [
             x for x in after_scan["ai_tell_issues"] if x["severity"] == "high"
         ],
-        "over_reduction_warnings": after_scan["over_reduction_warnings"],
+        "over_reduction_warnings": over_reduction_warnings,
     }
 
 
@@ -349,6 +381,11 @@ def format_verification(report: dict[str, Any]) -> str:
             f"    High-Severity Tells    : {rc['high_issues']['before']} -> {rc['high_issues']['after']}",
             f"    Medium-Severity Tells  : {rc['medium_issues']['before']} -> {rc['medium_issues']['after']}",
             f"    Burstiness CV          : {rc['burstiness_cv']['before']} -> {rc['burstiness_cv']['after']}",
+            *(
+                [f"    EN Function-Word Ratio : {rc['function_word_ratio']['before']} -> {rc['function_word_ratio']['after']}"]
+                if "function_word_ratio" in rc
+                else []
+            ),
             f"    Over-Reduction Alerts  : {rc['over_reduction_issues_after']}",
         ]
     )

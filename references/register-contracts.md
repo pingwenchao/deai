@@ -16,8 +16,8 @@
 | **英文缩写 (Contractions)** | **全面禁用**（`don't` → `do not`, `it's` → `it is`） | 视原文档风格统一（正式文档不缩写，个人工程博客可保留） | 自然允许 |
 | **破折号密度 (`——` / `—`)** | **每段 ≤ 1 个**（超出必改逗号/句号/括号） | **每段 ≤ 1 个**（优先用冒号、括号或从句说明关系） | 有作者样本按样本比例；无样本每段 ≤ 1 个 |
 | **专业术语处理** | **全文严格统一**（严禁同义词轮换） | API、配置名、组件名全文严格一致 | 保持称呼自然一致，不刻意换词炫技 |
-| **被动语态** | 方法/实验流程中**合规被动保留**；空泛无主语拔高句改主动 | 优先明确施事者（系统/调用方/用户） | 优先主动语态，除非施事者未知或不重要 |
-| **句长节奏目标** | 中文均长 20–32 字（最长 ≤ 45）；英文均长 16–26 词；`CV ≈ 0.40–0.55` | 中文均长 18–28 字；英文均长 14–22 词；结论句可短促有力 | 长短错落自由（`CV ≥ 0.45`），允许偶发有实质信息的短句 |
+| **被动语态与时态** | 方法/实验流程中**合规被动保留**；英文学术需自然混用现在完成时（`we have built`）与被动语态（`is encrypted with`），**严禁全篇压缩为单一一般现在时主动句** | 优先明确施事者并辅以自然被动；**避免电报体压缩** | 优先主动语态，除非施事者未知或不重要 |
+| **句长与骨架密度** | 中文均长 20–32 字（最长 ≤ 45）；英文均长 18–28 词，**功能词比例 ≥ 0.23，字数缩水不得超过 12%**；`CV ≈ 0.40–0.55` | 中文均长 18–28 字；英文均长 15–25 词，**功能词比例 ≥ 0.23** | 长短错落自由（`CV ≥ 0.45`），允许偶发有实质信息的短句 |
 
 ---
 
@@ -74,7 +74,8 @@
 3. **中文“伪书面轻度口语”（最易漏网，极伤论文质感）**：`麻烦来了`、`说的就是`、`改就是了`、`这下好了`、`搞不好`、`搞不定`、`说不准`、`十有八九`、`压根`、`话又说回来`、`问题来了`、`这么说吧`、`怎么说呢`、`多多少少`、`多少有点`、`答案其实很简单`。
 4. **英文学术禁词与缩写**：
    - 任何撇号缩写（`can't`, `don't`, `isn't`, `won't`, `it's`, `that's`, `there's`, `we've`, `they're`, `I'm`, `let's` —— 所有格如 `Newton's` 除外）。
-   - 俚语与会话套语：`gonna`, `wanna`, `kinda`, `tbh`, `imo`, `btw`, `no cap`, `vibes`, `low-key`, `to be honest`, `frankly speaking`, `at the end of the day`, `the thing is`, `when it comes to`, `long story short`, `pretty much`, `you know`, `hands down`, `no-brainer`, `game changer`, `a lot of`, `lots of`, `kind of`, `sort of`, `stuff`, `figure out`, `super`, `huge`.
+   - 俚语与会话套语：`gonna`, `wanna`, `kinda`, `tbh`, `imo`, `btw`, `no cap`, `vibes`, `low-key`, `to be honest`, `frankly speaking`, `at the end of the day`, `the thing is`, `when it comes to`, `long story short`, `pretty much`, `you know`, `hands down`, `no-brainer`, `game changer`, `kind of`, `sort of`, `stuff`, `figure out`（注：正常的工程量化或描述用语如 `a lot of Wi-Fi power` 或带连字符的专名 `super-loop` 不再误判为越界口语）。
+   - **英文防过度压缩红线（Anti-Compression Floor）**：英文 `academic` 与 `technical` 改写稿长度缩水幅度 **不得超过 12%**（`length_change_pct >= -12%`），功能词（冠词、介词、助动词、连词）占比须维持在 **0.23–0.32** 区间；禁止把完整句压缩成缺乏主谓连接、高频使用 `governs/seeds/traverses/evicts` 及句尾 `, <verb>ing` 分词尾巴的“LLM 摘要电报体”。
 
 ---
 

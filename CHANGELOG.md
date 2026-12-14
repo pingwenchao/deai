@@ -2,6 +2,21 @@
 
 All notable changes to **DeAI** will be documented in this file.
 
+## [2.0.0] - 2026-12-14
+
+### Added
+- **Turnitin-Calibrated Anti-Compression & Anti-Paraphrase Engine (`SKILL.md`, `references/en-patterns.md`, `references/register-contracts.md`, `references/detector-principles.md`)**:
+  - Prevents LLMs from hyper-compressing English academic/technical prose into headline-ese (`length delta < -12%`, `function_word_ratio < 0.23`), which triggers Turnitin's dual AI-generated + AI-paraphrased classifier.
+  - Bans elevated LLM compression verbs (`governs`, `yields`, `traverses`, `seeds`, `evicts`, `dampens`, `exhausts`, `resides`, `conveys`) in favor of ordinary domain verbs, converts trailing `, <verb>ing` participial tails into explicit finite clauses, and restores natural voice/tense mixing (present perfect + procedural passive).
+  - Documents Human-in-the-Loop final pass workflow for high-stakes Turnitin/CNKI submissions.
+- **New Scanner & Verifier Detectors (`scripts/scan_ai.py`, `scripts/verify_rewrite.py`)**:
+  - Added `en_telegraphic_compression`, `en_llm_compression_verbs`, `en_participial_ing_tails`, and `en_voice_monotony` diagnostics.
+  - Added `en_over_compressed_rewrite` gate in `verify_rewrite.py` alongside `function_word_ratio` comparison.
+
+### Fixed
+- Fixed `_compile_word_list` boundary matching so hyphenated technical compounds (`super-loop`, `low-key-store`) never trigger colloquialism false positives.
+- Removed `a lot of`, `lots of`, and `super` from the hard academic colloquialism failure list and raised English `long_limit` from 36 to 48 words to eliminate false positives on natural human engineering prose.
+
 ## [1.0.0] - 2026-12-11
 
 ### Added

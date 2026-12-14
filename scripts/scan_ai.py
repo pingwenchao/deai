@@ -197,20 +197,67 @@ EN_COLLOQUIAL_ACADEMIC = {
         "game changer", "game-changer", "comes down to", "mind you",
     ],
     "light_colloquial": [
-        "a lot of", "lots of", "kind of", "sort of", "stuff",
-        "basically", "literally", "big deal", "super", "totally", "figure out",
+        "kind of", "sort of", "stuff",
+        "basically", "literally", "big deal", "totally", "figure out",
     ],
 }
+
+EN_LLM_COMPRESSION_VERBS = [
+    "govern", "governs", "governed",
+    "yield", "yields", "yielded",
+    "traverse", "traverses", "traversed",
+    "seed", "seeds", "seeded",
+    "evict", "evicts", "evicted",
+    "dampen", "dampens", "dampened",
+    "exhaust", "exhausts", "exhausted",
+    "reside", "resides",
+    "convey", "conveys",
+    "orchestrate", "orchestrates",
+    "facilitate", "facilitates",
+    "streamline", "streamlines",
+    "spearhead", "spearheads",
+]
+
+EN_FUNCTION_WORDS = {
+    "the", "a", "an", "of", "to", "in", "for", "on", "with", "at", "by", "from", "as",
+    "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+    "that", "which", "who", "this", "these", "those", "it", "its", "they", "their",
+    "we", "our", "and", "or", "but", "if", "so", "because", "since", "while",
+    "although", "though", "when", "where", "than", "into", "over", "under", "about",
+}
+
+_PARTICIPIAL_STOPWORDS = {
+    "during", "including", "excluding", "regarding", "concerning", "according", "pending",
+    "nothing", "something", "anything", "everything", "morning", "evening", "ceiling",
+    "meaning", "feeling", "setting", "warning", "reading", "finding", "funding",
+    "timing", "pricing", "scaling",
+}
+
+EN_PARTICIPIAL_TAIL_RE = re.compile(
+    r",\s*(?:(?:thereby|thus|while)\s+)?([a-z]{4,}ing)\s+(?!and\b|or\b)[A-Za-z0-9(\"'|]",
+    re.IGNORECASE,
+)
+EN_PASSIVE_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been)\s+(?:also\s+|still\s+|not\s+|immediately\s+|directly\s+)?"
+    r"[a-z]{3,}(?:ed|en|built|sent|kept|held|made|done|set|put|run|read|written|chosen|shown|found|known)\b",
+    re.IGNORECASE,
+)
+EN_PRESENT_PERFECT_RE = re.compile(
+    r"\b(?:have|has)\s+(?:also\s+|already\s+|not\s+|now\s+)?"
+    r"[a-z]{3,}(?:ed|en|built|sent|kept|made|done|set|written|chosen|shown|found)\b",
+    re.IGNORECASE,
+)
 
 
 def _compile_word_list(words: list[str]) -> re.Pattern[str]:
     escaped = sorted({re.escape(w) for w in words}, key=len, reverse=True)
-    return re.compile(r"\b(?:" + "|".join(escaped) + r")\b", re.IGNORECASE)
+    return re.compile(r"(?<![A-Za-z0-9-])(?:" + "|".join(escaped) + r")(?![A-Za-z0-9-])", re.IGNORECASE)
 
 
 EN_HIGH_VOCAB_RE = _compile_word_list(EN_AI_VOCAB_HIGH)
 EN_MID_VOCAB_RE = _compile_word_list(EN_AI_VOCAB_MID)
 EN_COLLOQ_RES = {cat: _compile_word_list(terms) for cat, terms in EN_COLLOQUIAL_ACADEMIC.items()}
+EN_COMPRESSION_VERB_RE = _compile_word_list(EN_LLM_COMPRESSION_VERBS)
 
 
 # ─── File Readers & Markdown AST Prose Extractor ────────────────────────────
@@ -381,7 +428,7 @@ def analyze_burstiness_and_fragments(paragraphs: list[str], lang: str) -> dict[s
     telegraph_paras = 0
     long_sentences: list[str] = []
     extreme_short_limit = 12 if lang == "zh" else 6
-    long_limit = 45 if lang == "zh" else 36
+    long_limit = 45 if lang == "zh" else 48
 
     for para in paragraphs:
         sents = split_sentences(para, lang)
@@ -478,6 +525,34 @@ def analyze_dashes(paragraphs: list[str], lang: str) -> dict[str, Any]:
         "total_em_dashes": total,
         "over_limit_paras": over_limit_paras,
         "risk": "high" if over_limit_paras > 0 else "low",
+    }
+
+
+def analyze_en_style_signals(prose: str) -> dict[str, Any]:
+    """Measure English syntactic compression, participial tails, and voice/tense variety."""
+    tokens = re.findall(r"[A-Za-z0-9'-]+", prose)
+    word_count = len(tokens)
+    fw_count = sum(1 for tok in tokens if tok.lower() in EN_FUNCTION_WORDS)
+    function_word_ratio = round(fw_count / max(word_count, 1), 3)
+
+    compression_verbs = EN_COMPRESSION_VERB_RE.findall(prose)
+
+    participial_ing_tails: list[str] = []
+    for m in EN_PARTICIPIAL_TAIL_RE.finditer(prose):
+        verb = m.group(1).lower()
+        if verb not in _PARTICIPIAL_STOPWORDS:
+            participial_ing_tails.append(m.group(0).strip())
+
+    passive_count = len(EN_PASSIVE_RE.findall(prose))
+    present_perfect_count = len(EN_PRESENT_PERFECT_RE.findall(prose))
+
+    return {
+        "word_count": word_count,
+        "function_word_ratio": function_word_ratio,
+        "compression_verbs": compression_verbs,
+        "participial_ing_tails": participial_ing_tails,
+        "passive_count": passive_count,
+        "present_perfect_count": present_perfect_count,
     }
 
 
@@ -844,6 +919,77 @@ def analyze_text(
             }
         )
 
+    en_style_signals: dict[str, Any] | None = None
+    if detected_lang == "en":
+        en_style_signals = analyze_en_style_signals(prose)
+        wc = en_style_signals["word_count"]
+        fwr = en_style_signals["function_word_ratio"]
+        comp_verbs = en_style_signals["compression_verbs"]
+        ing_tails = en_style_signals["participial_ing_tails"]
+        voice_mix = en_style_signals["passive_count"] + en_style_signals["present_perfect_count"]
+
+        if wc >= 120 and fwr < 0.20:
+            add_issue(
+                "en_telegraphic_compression",
+                "high",
+                f"Prose is hyper-compressed / telegraphic (function-word ratio={fwr} < 0.20 across {wc} words).",
+                "Restore natural syntactic scaffolding (articles, prepositions, explicit finite clauses) toward 0.24-0.32.",
+                [f"function_word_ratio={fwr}"],
+            )
+        elif wc >= 120 and fwr < 0.225:
+            add_issue(
+                "en_telegraphic_compression",
+                "medium",
+                f"Prose has borderline low function-word scaffolding (function-word ratio={fwr}).",
+                "Unpack dense noun-verb headlines into full natural clauses.",
+                [f"function_word_ratio={fwr}"],
+            )
+
+        comp_per_300 = len(comp_verbs) / max(wc, 1) * 300
+        if len(comp_verbs) >= 4 or (wc >= 120 and comp_per_300 >= 3.0):
+            add_issue(
+                "en_llm_compression_verbs",
+                "high",
+                f"Dense LLM technical-abstract compression verbs ({len(comp_verbs)} hits; {comp_per_300:.1f} per 300 words).",
+                "Replace elevated compression verbs (governs/seeds/traverses/evicts/dampens/exhausts) with plain domain verbs.",
+                comp_verbs,
+            )
+        elif len(comp_verbs) >= 2:
+            add_issue(
+                "en_llm_compression_verbs",
+                "medium",
+                f"Elevated LLM compression verbs detected ({len(comp_verbs)} hits).",
+                "Prefer ordinary engineering verbs ('controls', 'gives', 'is sent over', 'removes', 'consumes').",
+                comp_verbs,
+            )
+
+        ing_per_250 = len(ing_tails) / max(wc, 1) * 250
+        if (wc < 220 and len(ing_tails) >= 3) or (wc >= 120 and ing_per_250 >= 1.8):
+            add_issue(
+                "en_participial_ing_tails",
+                "high",
+                f"Frequent comma + '-ing' participial tails ({len(ing_tails)} hits; {ing_per_250:.1f} per 250 words).",
+                "Convert trailing ', <verb>ing ...' clauses into explicit finite clauses ('so that', 'which', 'because', 'and thus').",
+                ing_tails,
+            )
+        elif (wc < 220 and len(ing_tails) == 2) or (wc >= 220 and ing_per_250 >= 1.2):
+            add_issue(
+                "en_participial_ing_tails",
+                "medium",
+                f"Repeated comma + '-ing' participial tail structures ({len(ing_tails)} hits).",
+                "Vary clause linkage using explicit subordinators or split sentences.",
+                ing_tails,
+            )
+
+        if resolved_mode in {"academic", "technical"} and wc >= 200 and (voice_mix / wc * 250) < 1.0:
+            add_issue(
+                "en_voice_monotony",
+                "medium",
+                f"Monotonous simple-present active voice (passives={en_style_signals['passive_count']}, present_perfect={en_style_signals['present_perfect_count']} in {wc} words).",
+                "Mix in natural present-perfect ('we have built/verified') and legitimate procedural passives ('is encrypted with', 'was validated').",
+                [f"passives={en_style_signals['passive_count']}", f"perfects={en_style_signals['present_perfect_count']}"],
+            )
+
     high_cnt = sum(1 for x in issues if x["severity"] == "high")
     high_signal_hits = sum(x["count"] for x in issues if x["severity"] == "high")
     med_cnt = sum(1 for x in issues if x["severity"] == "medium")
@@ -855,6 +1001,15 @@ def analyze_text(
         overall_risk = "medium"
     else:
         overall_risk = "low"
+
+    metrics_payload: dict[str, Any] = {
+        "burstiness": burst,
+        "paragraph_symmetry": symmetry,
+        "dashes": dashes,
+        "formatting": fmt,
+    }
+    if en_style_signals is not None:
+        metrics_payload["en_style_signals"] = en_style_signals
 
     return {
         "summary": {
@@ -869,12 +1024,7 @@ def analyze_text(
             "medium_issues": med_cnt,
             "over_reduction_issues": over_cnt,
         },
-        "metrics": {
-            "burstiness": burst,
-            "paragraph_symmetry": symmetry,
-            "dashes": dashes,
-            "formatting": fmt,
-        },
+        "metrics": metrics_payload,
         "paragraph_triage": para_reports,
         "ai_tell_issues": issues,
         "over_reduction_warnings": over_reduction_issues,
@@ -896,8 +1046,16 @@ def format_report(result: dict[str, Any]) -> str:
         f"Overall Risk  : {s['overall_risk'].upper()} "
         f"(High AI Tells: {s['high_issues']}, Medium: {s['medium_issues']}, "
         f"Over-Reduction Alerts: {s['over_reduction_issues']})",
-        "",
     ]
+    en_sig = result["metrics"].get("en_style_signals")
+    if en_sig:
+        lines.append(
+            f"EN Style      : Function-Word Ratio={en_sig['function_word_ratio']} | "
+            f"Passives/Perfects={en_sig['passive_count']}/{en_sig['present_perfect_count']} | "
+            f"Participial -ing Tails={len(en_sig['participial_ing_tails'])} | "
+            f"Compressed Verbs={len(en_sig['compression_verbs'])}"
+        )
+    lines.append("")
 
     flagged_paras = [p for p in result["paragraph_triage"] if p["risk"] in {"high", "medium"}]
     if flagged_paras:

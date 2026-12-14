@@ -1,4 +1,4 @@
-# English AIGC Tells & Structural Rewriting Playbook (20 Patterns + Boundaries)
+# English AIGC Tells & Structural Rewriting Playbook (22 Patterns + Boundaries)
 
 > Scope: English academic papers (SCI/SSCI, Turnitin, iThenticate), technical documentation, engineering blogs, and general essays (GPTZero, Copyleaks, Originality.ai).
 > Empirical foundation:
@@ -139,4 +139,30 @@ Unlike Chinese (where templates dominate over single words), English LLMs exhibi
 
 ### 20. Wrong-Reader Context Rebuilding & Academic Register Violations
 - **Wrong Reader (Thread/PR Replies)**: Re-explaining background the teammate just wrote and burying the decision in the last paragraph. **Fix**: Lead with the decision in line 1, followed only by the new constraint or evidence.
-- **Academic Register Violations (Over-Reduction Trap)**: Never "humanize" an English research paper by adding contractions (`don't`, `it's`, `can't`) or conversational idioms (`at the end of the day`, `a lot of`, `pretty much`, `game changer`, `no-brainer`). Academic humanization relies on **precise verbs, concrete scope boundaries, unified terminology, and varied clause lengths**.
+- **Academic Register Violations (Over-Reduction Trap)**: Never "humanize" an English research paper by adding contractions (`don't`, `it's`, `can't`) or conversational idioms (`at the end of the day`, `pretty much`, `game changer`, `no-brainer`). Academic humanization relies on **precise verbs, concrete scope boundaries, unified terminology, and varied clause lengths**.
+
+### 21. Telegraphic LLM Technical Compression & Elevated Abstract Verbs (Turnitin AI-Paraphrase Trigger)
+- **Tell**: When asked to rewrite technical prose without buzzwords, LLMs strip articles (`the`, `a`), prepositions, and causal scaffolding (`so that`, `in order to`), shrinking word count by `15%–30%` (`function_word_ratio < 0.21`) and substituting dense single-word "abstract compression verbs" (`governs`, `yields`, `traverses`, `seeds`, `evicts`, `dampens`, `exhausts`, `resides`, `conveys`, `orchestrates`).
+- **Banned Compression Verb Substitutions**:
+
+| Elevated LLM Compression Verb | Plain Engineering / Human Verbs |
+| :--- | :--- |
+| `governs` | controls, manages, is used for |
+| `yields` | gives, produces, returns, generates |
+| `traverses` | is sent over, travels across, passes through |
+| `seeds` | sets, initializes, starts from |
+| `evicts` | removes, drops, clears |
+| `dampens` | smooths out, reduces, weakens |
+| `exhausts` | uses up, consumes too much |
+| `resides` / `executes` | stays / runs on, is stored in |
+| `conveys` | carries, contains, sends |
+
+- **Before (Hyper-Compressed LLM Output)**: *Stacks follow demand: mqttTask allocates 8192 bytes. Workloads execute at the lowest viable tier. Calling vTaskDelayUntil() locks wake-ups, keeping 20 Hz timing steady. Overflow-safe math governs local alarms; alerts traverse TLS 8883 and evict older packets.*
+- **After (Natural Human Engineering Prose)**: *We sized each task stack to fit what it actually needs: mqttTask is given 8192 bytes for TLS handshakes, whereas sensorTask only needs 4096 bytes. Every job runs on the lowest tier that still meets its timing budget. Because vTaskDelayUntil() anchors each wake-up to an absolute RTOS tick, the 20 Hz loop stays steady even when I2C reads vary slightly, and overflow-safe subtraction prevents timer wrap-around bugs in local alarms.*
+- **Keep**: Standard concise phrasing inside compact specification tables and figure captions where space is genuinely constrained.
+
+### 22. 100% Simple-Present Active Voice Monotony & Participial `-ing` Tail Stacking
+- **Tell**: Every sentence follows `Noun + simple-present active verb + object, <verb>ing <effect>` (e.g., `...stalls for 3 seconds, missing falls.`, `...locks wake-ups, keeping 20 Hz steady.`, `...reconnects first, buffering packets.`). Human engineering reports naturally mix **present perfect** (`we have developed`, `has been disabled`), **procedural passive** (`is allocated`, `is encrypted with`, `was validated`), and **explicit finite clauses** (`so that`, `which`, `because`, `and thus`).
+- **Before**: *A sequential loop stalls for 1 to 3 seconds, missing falls. When Wi-Fi fails, mqttTask reconnects before reading eventQueue, buffering packets. Validation in W3C TD Playground passed all checks.*
+- **After**: *If we used a single Arduino super-loop, Wi-Fi or TLS handshakes would block execution for 1 to 3 seconds and could cause the node to miss a fall entirely. When Wi-Fi drops, mqttTask retries the connection before calling xQueueReceive(), so unsent packets stay buffered inside eventQueue. Validation in the W3C TD Playground for JSON, JSON Schema, and JSON-LD was successful.*
+- **Keep**: Occasional finite `-ing` clauses only when expressing genuine simultaneous action (*"while averaging normal readings over 5 seconds"*).

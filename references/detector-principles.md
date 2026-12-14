@@ -19,6 +19,12 @@
   - **维普 AIGC 检测（CQVIP）**：对**中文微观句法惯性**极为敏感——尤其是连续 `动词+了`（`研究了…分析了…实现了…`）、`X 的 Y 与 Z` 对偶名词短语、句长均一性以及高频连接词（`此外` / `与此同时` / `值得注意的是`）。
   - **PaperPass / PaperPure / 万方**：融合词法连接模式与段落间逻辑递进特征。实测表明，若直接把一段 AI 文本丢给另一个大模型说“帮我重写一遍”，由于新生成文本完全由 LLM 的默认概率分布采样产生，在 PaperPure / Turnitin 上**检出率往往不降反升至 95%–100%**。
 
+### 2.1 Turnitin 双重分类器陷阱（AI-Generated + AI-Revised / Paraphrased）
+Turnitin 当前报告明确标注其检测百分比合并了两条判别通道：**Likely AI-generated** 与 **Likely AI-generated and revised by AI（AI 改写/降重痕迹）**。这解释了为什么仅删掉 2023 年代 GPT-3.5 的高频词（`delve`、`tapestry`、`pivotal`）对当代 Claude/Gemini 生成的工程论文几乎无效：
+- **高度压缩的“去词头电报体”反而是强指纹**：现代大模型在被要求“精简、去 AI 味、改写”时，往往把原文压缩 20%–30%，剥离冠词、介词和助动词（英文功能词占比跌破 `0.20`），堆砌紧凑型抽象动词（`governs`、`yields`、`traverses`、`seeds`、`evicts`、`dampens`、`exhausts`），并用大量 `, <verb>ing` 现在分词尾巴（`, missing falls`, `, keeping 20 Hz`, `, buffering packets`）连接全篇一般现在时主动句。
+- **人类学者/工程师的真实分布特征**：真实人类修改或撰写的英文技术报告通常具备更高的句法冗余与连接脚手架（功能词占比 `0.24–0.32`）、自然混用现在完成时（`we have built/chosen`）与合规被动语态（`is encrypted with` / `was successful`），并优先使用明确从句（`because` / `so that` / `which`）与朴实高频动词，而非单字紧凑动词。
+- **工程对策（Human-in-the-Loop）**：DeAI v2.0 会在本地扫描与验收阶段主动拦截这种“超压缩电报改写”；同时对高风险 Turnitin 交付件，建议在自动重构并验证事实零误差后，由作者本人做一轮快速终稿润色，加入个人化的项目决策表述与语序调整，再使用 `verify_rewrite.py` 做最后锁死核验。
+
 ### 3. 主动生成水印（代表：KGW 绿名单水印、Google SynthID Text）
 - **核心机制**：在 LLM 生成阶段利用前序上下文哈希伪随机划分“高优词表”，轻微偏置采样分布。
 - **消解条件**：水印信号依赖连续 n-gram 令牌序列的完整性。当文本经历 **>40% 的结构性改写**（语序重排、分句合并/拆分、主被动与主语视角转换、模板赘语剔除）后，前序哈希链被大面积打断，水印统计显著性随之瓦解。

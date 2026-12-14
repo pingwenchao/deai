@@ -6,7 +6,7 @@ description: |
   Use when users ask to humanize text, lower AI or AIGC detection scores, reduce false positives on AI detectors, remove AI tells, rewrite high-risk paragraphs from an AIGC report, or mention "降低AI率", "降AIGC率", "去AI味", "论文降重", "AIGC检测", "改得像人写的", or "/deai".
 license: MIT
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # DeAI: Bilingual AIGC Rate Reducer & Prose Humanizer
@@ -28,15 +28,17 @@ Always resolve trade-offs in this exact order:
    - Preserve exact epistemic strength, scope, negation, and attribution: never upgrade `可能 / suggests / may` to `必然 / proves`, `相关 / correlated` to `导致 / causes`, or `计划 / planned` to `已完成 / shipped`.
    - Lock all **Protected Spans** before editing: citations, numbers/units/p-values, figure/table/equation IDs, LaTeX math, code blocks, inline code, URLs, YAML frontmatter, and domain-specific terminology. See [references/protected-spans.md](./references/protected-spans.md).
 
-2. **Register Contract & Anti-Over-Reduction (语域硬底线：降AI率 ≠ 口语化，破模板 ≠ 电报体)**
-   - Select the register mode (`academic`, `technical`, or `general`) before editing. **Register integrity overrides modification-rate targets**: never inject slang, internet memes, emotional exclamations, contractions (in academic prose), or choppy 8-word "telegraph fragments" just to game perplexity/burstiness detectors. See [references/register-contracts.md](./references/register-contracts.md).
+2. **Register Contract & Anti-Over-Reduction (语域硬底线：降AI率 ≠ 口语化，破模板 ≠ 压缩电报体)**
+   - Select the register mode (`academic`, `technical`, or `general`) before editing. **Register integrity overrides modification-rate targets**: never inject slang, internet memes, emotional exclamations, contractions (in academic prose), or choppy 8-word "telegraph fragments" just to game perplexity/burstiness detectors.
+   - **Anti-Hyper-Compression (English Academic/Technical)**: Never shrink English academic or technical prose by `> 12%` or strip articles, prepositions, and auxiliary verbs into headline-ese (e.g., `"Stacks follow demand:"` or `"Workloads execute at the lowest viable tier."`). Maintain natural syntactic scaffolding (`function_word_ratio 0.24–0.32`). See [references/register-contracts.md](./references/register-contracts.md).
 
 3. **Author Voice Calibration (作者声音匹配)**
    - If the user supplies a writing sample, match its sentence-length rhythm, transition habits, vocabulary formality, and punctuation rate (including em-dashes if the sample uses them), without importing facts or claims from the sample.
 
-4. **Structural De-Templating & Repair Rotation (句式结构重构 > 同义词替换，修法必须轮换)**
-   - Modern detectors (CNKI 3.0 知网语义指纹, CQVIP 维普, Turnitin, GPTZero, DeBERTa classifiers) score syntactic templates, clause symmetry, and sentence-length uniformity (`Burstiness CV`). Swapping synonyms inside an AI skeleton fails—or raises detection to 100%.
+4. **Structural De-Templating, Anti-Paraphrase & Repair Rotation (句式重构 > 同义词替换，禁止二次压缩式改写)**
+   - Modern detectors (CNKI 3.0 知网语义指纹, CQVIP 维普, Turnitin dual AI + AI-paraphrase classifier, GPTZero, DeBERTa classifiers) score syntactic templates, clause symmetry, function-word compression, and sentence-length uniformity (`Burstiness CV`). Swapping synonyms inside an AI skeleton—or running a single-pass LLM paraphrase that compresses text into dense present-tense active voice—often **triggers or increases** AI detection.
    - **Never repeat the same repair formula** across neighboring sentences, and **never replace one AI cliché with another** (e.g., never turn every `研究了/分析了` into `对…进行了研究`; never turn `X与Y` into `既…也…`; **never insert `值得注意的是` / `有趣的是` / `It is worth noting`**).
+   - **For high-stakes Turnitin/CNKI submissions**: Use DeAI for structural reorganization and diagnostic verification, then perform a brief **human-in-the-loop final pass** inserting natural phrasing and project-specific judgment before running `verify_rewrite.py`.
 
 ---
 
@@ -46,7 +48,7 @@ Auto-detect the mode from input language and genre, or honor the user's explicit
 
 | Mode | Target Scenarios | Register Floor & Hard Constraints | Reference Playbook |
 | :--- | :--- | :--- | :--- |
-| **`academic`** | 中文论文/毕设 (知网/维普/万方/PaperPass)、英文 SCI/SSCI (Turnitin) | Formal scholarly prose. **Zero** colloquialisms (`说白了`/`踩坑`/`麻烦来了`/`a lot of`/`pretty much`), **zero** English contractions (`can't`/`it's`), **≤ 1** em-dash (`——`/`—`) per paragraph, **strictly unified** core terms (no synonym cycling), keep legitimate passive voice in *Methods*. | [register-contracts.md](./references/register-contracts.md)<br>[academic-sections.md](./references/academic-sections.md) |
+| **`academic`** | 中文论文/毕设 (知网/维普/万方/PaperPass)、英文 SCI/SSCI (Turnitin) | Formal scholarly prose. **Zero** colloquialisms (`说白了`/`踩坑`/`麻烦来了`/`pretty much`/`no-brainer`), **zero** English contractions (`can't`/`it's`), **≤ 1** em-dash (`——`/`—`) per paragraph, **strictly unified** core terms (no forced synonym cycling), English `function_word_ratio ≥ 0.23` (no telegraphic compression), keep legitimate passive/present-perfect voice. | [register-contracts.md](./references/register-contracts.md)<br>[academic-sections.md](./references/academic-sections.md) |
 | **`technical`** | 技术博客、架构文档、README、研发报告、PR/Issue 回复 | Clear, decision-first engineering prose. Cut staged run-ups (`Let's dive in`, `接下来深入探讨`) and marketing buzzwords (`赋能`/`闭环`/`seamless`). Preserve all code, CLI flags, API names, headings, and anchor links. | [register-contracts.md](./references/register-contracts.md)<br>[protected-spans.md](./references/protected-spans.md) |
 | **`general`** | 专栏随笔、公众号、书评影评、商业沟通、日常文章 | Natural human cadence with breathing room. Preserve genuine first-person stance, mixed feelings, humor, or sharp critique. If already natural/informal with < 2 tells, leave unchanged. | [register-contracts.md](./references/register-contracts.md) |
 
@@ -85,16 +87,22 @@ Load [references/zh-patterns.md](./references/zh-patterns.md) for Chinese or [re
   - **`X的Y与Z` Paired Symmetry** (`理论的拓展与实践的价值`): Unpack into asymmetric clauses or concrete nouns (never replace with `既…也…`).
   - **Stacked `的` (`≥ 3` per sentence) & Repeated `在…中` / `进行+动词`**: Prune filler modifiers (`一定的`/`相关的`), drop dummy verbs (`进行测试` → `测试`), and vary locative openings.
   - **Trailing `从而/进而/由此` Chains**: Split double-chained result tails into an independent sentence stating the actual mechanism.
-- **English Lexical & Structural Tells** (critical for Turnitin/GPTZero):
+- **English Lexical, Compression & Structural Tells** (critical for Turnitin/GPTZero):
   - Replace Kobak/Liang high-excess AI vocabulary (`delve`, `showcase`, `underscore`, `realm`, `intricate`, `tapestry`, `pivotal`, `meticulous`, `multifaceted`, `seamless`, `bolster`, `interplay`, `elucidate`, `noteworthy`, `vibrant`) with plain, exact verbs and nouns.
-  - Replace copula avoidance (`serves as` / `stands as` / `boasts` / `features`) with `is` / `are` / `has`, and prune shallow trailing `-ing` clauses (`..., highlighting / underscoring / fostering ...`).
+  - **Ban LLM technical-abstract compression verbs**: avoid replacing ordinary verbs with `governs`, `yields`, `traverses`, `seeds`, `evicts`, `dampens`, `exhausts`, `resides`, `conveys`, `orchestrates`, `facilitates`—use plain domain verbs (`controls`, `gives`, `is sent over`, `initializes`, `removes`, `smooths`, `consumes`, `stays`).
+  - **Convert comma + `-ing` participial tails** (`, missing falls`, `, keeping 20 Hz`, `, buffering packets`) into explicit finite clauses (`so that`, `which`, `because`, `and thus`, `to <verb>`).
+  - Replace copula avoidance (`serves as` / `stands as` / `boasts` / `features`) with `is` / `are` / `has`, and allow natural repetition of concrete nouns instead of forced synonym cycling.
 
-### Step 3: Round 2 — Rhythm & Discourse Engineering (加法塑形)
+### Step 3: Round 2 — Rhythm, Voice Mixing & Anti-Paraphrase Restructuring (加法塑形)
 
-Clean but rhythmically flat prose still triggers statistical detectors (`GPTZero` / `PaperPure`). Shape human cadence **within** the chosen register:
+Clean but rhythmically flat or hyper-compressed prose still triggers statistical and neural detectors (`Turnitin` / `GPTZero` / `PaperPure`). Shape human cadence **within** the chosen register:
 
+- **Re-sequence Information Order (Anti-AI-Paraphrase)**:
+  - Do **not** preserve a 1-to-1 sentence mapping with the original AI draft. Reorder condition vs. outcome, problem vs. design choice, or combine/redistribute related facts across sentences so the discourse graph genuinely changes.
+- **Mix Voice & Tense Naturally (English Academic/Technical)**:
+  - Break 100% simple-present active monotony by naturally mixing present-perfect (`we have built`, `we have chosen`, `has been disabled`) and legitimate procedural passive (`is allocated`, `is encrypted with`, `was validated`) alongside active clauses, preserving full articles and prepositions (`function_word_ratio 0.24–0.32`, length delta `≥ -12%`).
 - **Sentence-Length Burstiness (`Target CV: 0.40–0.55`)**:
-  - Combine monotony runs of 15–20 char sentences; split bloated `> 45` char Chinese sentences (or `> 35` word English sentences) only where they carry 2+ distinct claims.
+  - Combine monotony runs of 15–20 char sentences; split bloated `> 45` char Chinese sentences (or `> 45` word English sentences) only where they carry 2+ distinct claims.
   - Aim for natural alternation (`中长句铺陈机制 → 短句落定判断 → 长句补充边界条件`), **never** 3+ consecutive ultra-short fragments (`≤ 12` Chinese chars or `≤ 6` English words).
 - **Asymmetric Paragraph Architecture**:
   - If 3+ consecutive paragraphs have nearly identical lengths (`±20%`), merge tightly coupled paragraphs or separate a dense methodological caveat.
@@ -106,7 +114,7 @@ Clean but rhythmically flat prose still triggers statistical detectors (`GPTZero
 
 1. **Self-Audit Checklist**:
    - Did any `not X but Y`, triad, decorative bold list, chatbot wrapper (`希望这对你有帮助` / `I hope this helps`), or cliché (`值得注意的是`) survive or sneak in during rewriting?
-   - **Over-Reduction Gate**: Did any colloquial phrase, contraction (in `academic` mode), telegraph fragment run, synonym cycling of core terms, or `> 1` em-dash per paragraph appear? If yes, revert to clean formal prose immediately.
+   - **Over-Reduction Gate**: Did any colloquial phrase, contraction (in `academic` mode), telegraph fragment run, telegraphic English compression (`length delta < -15%` with `function_word_ratio < 0.22`), synonym cycling of core terms, or `> 1` em-dash per paragraph appear? If yes, revert to clean natural prose immediately.
    - **Fidelity Gate**: Does every single number, unit, citation, negation, and qualifier match the source?
 2. **Automated Before/After Verification** (mandatory in File Mode; recommended for long pasted texts via temp files):
    ```bash
@@ -114,8 +122,9 @@ Clean but rhythmically flat prose still triggers statistical detectors (`GPTZero
    ```
    Confirm that:
    - `protected_spans.passed == true` (zero lost or hallucinated numbers, citations, formulas, code blocks, links, headings),
-   - `over_reduction_issues == 0`,
+   - `over_reduction_issues == 0` (including zero `en_over_compressed_rewrite`),
    - High-severity AI tells dropped to `0` (or minimal irreducible domain terms), and structural modification ratio meets the risk tier without violating register.
+   - **High-Stakes Recommendation**: When targeting Turnitin AI + AI-Paraphrase detection, advise the user to perform a brief human pass adjusting phrasing and adding project-specific voice details after automated verification.
 
 ---
 
@@ -133,6 +142,6 @@ Clean but rhythmically flat prose still triggers statistical detectors (`GPTZero
 - [references/register-contracts.md](./references/register-contracts.md) — Positive style contracts, colloquialism blacklists, and 3-column (`Under-edited` / `Over-colloquialized` / `Target`) benchmarks across `academic`, `technical`, and `general` modes.
 - [references/protected-spans.md](./references/protected-spans.md) — Pre-flight locking rules for citations, statistics, equations, terminology, Markdown/LaTeX AST, and `.docx` structures.
 - [references/zh-patterns.md](./references/zh-patterns.md) — 20 high-signal Chinese AIGC patterns with `改写前` / `改写后` / `保留边界` and syntactic repair-rotation matrices.
-- [references/en-patterns.md](./references/en-patterns.md) — 20 high-signal English AIGC patterns integrating Kobak/Liang excess vocabulary (`arXiv:2406.07016`, `arXiv:2404.01268`) and Wikipedia *Signs of AI writing*.
+- [references/en-patterns.md](./references/en-patterns.md) — 22 high-signal English AIGC patterns integrating Kobak/Liang excess vocabulary (`arXiv:2406.07016`, `arXiv:2404.01268`), Turnitin anti-compression patterns, and Wikipedia *Signs of AI writing*.
 - [references/academic-sections.md](./references/academic-sections.md) — Section-specific discourse blueprints (*Abstract, Introduction, Related Work, Methods, Experiments, Conclusion*, and *Oral Defense → Written Thesis*).
 - [references/detector-principles.md](./references/detector-principles.md) — Technical mechanics and false-positive traps of CNKI 3.0, CQVIP, Wanfang, Turnitin, GPTZero, and LLM token watermarks.

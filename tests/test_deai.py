@@ -125,6 +125,55 @@ class TestDeAIScanner(unittest.TestCase):
             res = scan_ai.analyze_text(raw, prose_text=prose, mode="academic")
             self.assertGreaterEqual(res["summary"]["high_issues"], 2)
 
+    def test_english_hyper_compressed_llm_style_flagged_high(self) -> None:
+        compressed_llm = (
+            "Sequential Arduino loop stalls 3 seconds during TLS handshakes, missing falls. "
+            "FreeRTOS matches ESP32 constraints, yielding preemptive scheduling. "
+            "Stacks follow demand: mqttTask allocates 8192 bytes; sensorTask uses 4096 bytes. "
+            "Calling vTaskDelayUntil() locks wake-ups, keeping 20 Hz timing steady despite I2C jitter. "
+            "Overflow-safe math governs local alarms. When Wi-Fi fails, mqttTask reconnects before reading eventQueue, "
+            "buffering packets; failed sends return via xQueueSendToFront(). "
+            "Extended outages evict older packets while emergency alerts traverse TLS 8883. "
+            "Temporal smoothing dampens brief spikes; HTTP stacks exhaust MCU RAM. "
+            "Workloads execute at lowest viable tier; alert logs reside in cloud storage. "
+            "Zero-trust controls protect credentials; independent tokens separate write access. "
+            "W3C Thing Description exposes telemetry endpoints; Python client parses forms dynamically. "
+            "Startup calibration collects 50 samples; complementary filtering tracks tilt angles cleanly. "
+            "Hardware timers trigger local buzzers; priority mutex guards serial output."
+        )
+        res = scan_ai.analyze_text(compressed_llm, mode="academic", lang="en")
+        self.assertEqual(res["summary"]["overall_risk"], "high")
+        rule_ids = {x["rule_id"] for x in res["ai_tell_issues"]}
+        self.assertIn("en_telegraphic_compression", rule_ids)
+        self.assertIn("en_llm_compression_verbs", rule_ids)
+        self.assertIn("en_participial_ing_tails", rule_ids)
+
+    def test_english_human_technical_prose_passes_low_risk(self) -> None:
+        human_tech = (
+            "When elderly people live alone, a fall can go unnoticed and quickly create a serious risk. "
+            "Continuous uploading of raw motion data to a remote server is slow, consumes a lot of Wi-Fi power, "
+            "and exposes daily routines. We have developed a secure edge fall detector for the ESP32 DevKitC "
+            "with FreeRTOS on Wokwi for this project.\n\n"
+            "Using a single Arduino super-loop, Wi-Fi or TLS handshakes would delay the loop for 1 to 3 seconds "
+            "and potentially miss a fall entirely. Given that the duration of a human fall impact is generally "
+            "about 100 to 300 ms, a sampling rate of 20 Hz is suitable for capturing the peak of this event "
+            "without excessive load on the I2C bus or the CPU. Furthermore, mqttTask is allocated 8192 bytes "
+            "for TLS handshakes and JSON buffers, while sensorTask is allocated 4096 bytes. Validation in the "
+            "W3C TD Playground for JSON, JSON Schema, and JSON-LD was successful."
+        )
+        res = scan_ai.analyze_text(human_tech, mode="academic", lang="en")
+        self.assertEqual(res["summary"]["overall_risk"], "low", msg=res)
+        self.assertEqual(res["summary"]["high_issues"], 0, msg=res["ai_tell_issues"])
+        self.assertEqual(res["summary"]["over_reduction_issues"], 0, msg=res["over_reduction_warnings"])
+
+    def test_hyphenated_compound_not_flagged_as_slang(self) -> None:
+        text = (
+            "A single Arduino super-loop blocks network retries, whereas a low-key-store keeps "
+            "configuration state isolated across reboots."
+        )
+        res = scan_ai.analyze_text(text, mode="academic", lang="en")
+        self.assertEqual(res["summary"]["over_reduction_issues"], 0, msg=res["over_reduction_warnings"])
+
 
 class TestDeAIVerifier(unittest.TestCase):
     def test_valid_rewrite_passes_all_guardrails(self) -> None:
@@ -180,6 +229,26 @@ class TestDeAIVerifier(unittest.TestCase):
         self.assertFalse(rep["passed"])
         self.assertFalse(rep["protected_spans"]["markdown_ast_preserved"]["inline_code"])
         self.assertFalse(rep["protected_spans"]["markdown_ast_preserved"]["link_targets"])
+
+    def test_verifier_flags_over_compressed_llm_rewrite(self) -> None:
+        before = (
+            "If we used a single Arduino super-loop, Wi-Fi or TLS handshakes would stall the loop for 1 to 3 seconds "
+            "and could miss a fall completely. FreeRTOS fits the ESP32 well and gives preemptive priority scheduling. "
+            "Stack sizes match each task needs: mqttTask gets 8192 bytes for TLS handshakes and JSON buffers, "
+            "while sensorTask uses 4096 bytes. When a long outage fills all 10 slots, sensorTask still never blocks: "
+            "normal 5 s heartbeats are dropped, whereas a FALL_DETECTED alert removes the oldest item and pushes the "
+            "emergency alert straight in. Hosting an HTTP server on an MCU eats RAM and causes firewall headaches."
+        )
+        after = (
+            "Arduino super-loop stalls 1 to 3 seconds, missing falls. FreeRTOS matches ESP32 constraints. "
+            "Stacks follow demand: mqttTask allocates 8192 bytes; sensorTask uses 4096 bytes. "
+            "Outages fill 10 slots without blocking: heartbeats drop while alerts evict older items. "
+            "HTTP stacks exhaust MCU RAM. Workloads execute at lowest viable tier."
+        )
+        rep = verify_rewrite.verify_pair(before, before, after, after, is_markdown=False, mode="academic", lang="en")
+        self.assertFalse(rep["passed"], msg=rep)
+        warn_ids = {w["rule_id"] for w in rep["over_reduction_warnings"]}
+        self.assertIn("en_over_compressed_rewrite", warn_ids)
 
 
 if __name__ == "__main__":
