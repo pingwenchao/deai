@@ -2,6 +2,16 @@
 
 All notable changes to **DeAI** will be documented in this file.
 
+## [2.1.0] - 2026-12-26
+
+### Added
+- **Per-Sentence Perplexity & Predictability Hotspot Heatmap Plugin (`scripts/ppl_heatmap.py`)**:
+  - Zero top-level dependencies with 4 backends: `hf` (local HuggingFace causal LM with exact cross-entropy PPL + GLTR Top-10 fraction), `openai` (any OpenAI-compatible `/v1/completions` server supporting `echo=True, logprobs=1`), `ollama` (with graceful fallback guidance), and `stats` (zero-dep conditional `zlib` compression-gain + 3-gram novelty + local tell proxy, explicitly labeled as non-neural proxy).
+  - Supports terminal ASCII heatmaps, `--json`, and standalone color-coded `--html` reports with hover tooltips and prioritized hotspot tables.
+- **Public Reproducible 10-Case Bilingual Benchmark Suite (`evals/cases/corpus.json`, `scripts/run_benchmark.py`, `evals/BENCHMARK_REPORT.md`)**:
+  - 6 Chinese + 4 English cases (8 `SF` Should-Fix pairs + 2 `SNF` Should-Not-Fix human baselines), CI-gated via `python scripts/run_benchmark.py --check`.
+  - Includes an anonymized Turnitin empirical case study (no fabricated third-party scores) and a community multi-detector benchmark submission protocol.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added

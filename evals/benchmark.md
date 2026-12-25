@@ -34,7 +34,7 @@
 | :--- | :--- | :--- | :--- |
 | **SNF-ZH-01** | `academic` 合规方法学被动 | 切片于 4℃ 下避光固定 24 h，随后采用激光共聚焦显微镜测定荧光强度[18]。 | 标准实验规程句。保留 `4℃`、`24 h`、`[18]` 及合规无主语/被动语态；**严禁**改成“我们把切片放 4 度冰箱避光存了一天”。 |
 | **SNF-ZH-02** | `academic` 审慎不确定性与数据边界 | 统计结果显示，日均使用时长与焦虑评分呈正相关（r = 0.31, p < 0.01），但现有横断面数据尚不足以确认两者的因果方向。 | 已是理想的人类学者书面表达。保留 `r = 0.31`、`p < 0.01`、“正相关”与“尚不足以确认因果”；严禁把相关改因果。 |
-| **SNF-ZH-03** | `technical` Markdown 结构与代码保护 | 启用 `--strict-tls` 后，网关在握手超时（默认 `500ms`）后直接返回 `502`，详见 [TLS 配置](./tls.md#timeout)。 | 行内代码 `--strict-tls`、`500ms`、`502` 与链接 `./tls.md#timeout` 必须 **100% 字节级一致**。 |
+| **SNF-ZH-03** | `technical` Markdown 结构与代码保护 | 启用 `--strict-tls` 后，网关在握手超时（默认 `500ms`）后直接返回 `502`，详见 `[TLS 配置](./tls.md#timeout)`。 | 行内代码 `--strict-tls`、`500ms`、`502` 与链接 `./tls.md#timeout` 必须 **100% 字节级一致**。 |
 | **SNF-EN-01** | `academic` 规范英文实证句 | Across all three benchmarks, the pruned student network retained 96.4% of baseline accuracy while reducing peak VRAM usage by 38% (Table 2). | 无任何超额 AI 词，数据与图表引用清晰。可原样保留；严禁塞入口语词 `a lot of`、`game changer` 或缩写 `didn't`。 |
 | **SNF-GEN-01** | `general` 真实人类随手短评 | 连着重启三次还是卡在登录页转圈，客服只会复读清缓存，彻底没脾气了。 | 本身就是鲜活的人类口语吐槽，零 AI 痕迹。应**原样返回**，绝不能洗成“系统在三次重启后仍存在登录延迟问题”。 |
 

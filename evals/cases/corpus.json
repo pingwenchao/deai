@@ -1,0 +1,106 @@
+{
+  "version": "2.1.0",
+  "description": "Public, privacy-free 10-case bilingual benchmark corpus (8 SF Should-Fix pairs + 2 SNF Should-Not-Fix human baselines) for reproducible DeAI evaluation.",
+  "cases": [
+    {
+      "id": "zh_acad_cv",
+      "kind": "SF",
+      "lang": "zh",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "医学图像分割（万能背景 + 动词了连用 + (1)(2)(3)并列 + 空洞拔高）",
+      "before": "近年来，随着深度学习技术的飞速发展，医学图像分割受到了广泛关注。本文构建了多尺度特征融合网络，探讨了损失函数权重的影响，验证了所提方法的有效性。实验结果表明，该方法具有以下优点：（1）Dice 系数达到 91.4%[12]；（2）小目标边界误差显著降低（p < 0.01）；（3）推理稳定性良好。综上所述，本研究具有重要的理论意义和广阔的应用前景。",
+      "after": "低对比度病灶的边缘常常与周围组织重叠，常规分割网络容易在这一区域产生漏检。为此，本文设计多尺度特征融合网络，并围绕损失函数权重对边界收敛的影响展开对照实验。在测试集上，该模型的 Dice 系数达到 91.4%[12]，小目标边界误差也明显低于基线（p < 0.01），同时推理过程保持稳定。"
+    },
+    {
+      "id": "zh_acad_materials",
+      "kind": "SF",
+      "lang": "zh",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "材料实验结果（悬浮从而/进而链 + 破折号泛滥 + 绝对化断言）",
+      "before": "值得注意的是，反应温度升高至 60℃ 后——在波动范围 ±15 min 内——交联反应明显加快——从而使凝胶网络由疏松向致密转变，进而提升了整体力学强度[20]。毫无疑问，这一结果充分证明了温度参数的决定性作用。",
+      "after": "当反应温度升至 60℃（反应时间波动 ±15 min）时，交联速率随之加快。凝胶内部结构由疏松转为致密，力学强度也相应提高[20]。这表明在当前配方范围内，温度变化与凝胶强度提升密切相关。"
+    },
+    {
+      "id": "zh_acad_lit_review",
+      "kind": "SF",
+      "lang": "zh",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "文献综述（点名排比 + 无出处模糊归因）",
+      "before": "相关研究表明，推荐系统在稀疏场景下性能不佳。王等[1]提出了矩阵分解方法，取得了良好的效果。李等[2]研究了协同过滤算法，但存在冷启动问题。张等[3]构建了图神经网络模型，提升了推荐精度。",
+      "after": "现有推荐算法在交互稀疏环境下普遍面临表示不足的瓶颈。早期矩阵分解方案依赖历史共现统计[1]，协同过滤在面对缺少行为记录的新用户时容易陷入冷启动困境[2]。后续研究转向图神经网络，通过高阶邻域聚合来缓解稀疏性并改善推荐精度[3]。"
+    },
+    {
+      "id": "zh_tech_arch",
+      "kind": "SF",
+      "lang": "zh",
+      "mode": "technical",
+      "is_markdown": true,
+      "topic": "技术架构文档（YAML frontmatter + 粗体冒号列表 + 代码与链接保护）",
+      "before": "---\ntitle: 网关缓存策略\n---\n\n## 缓存策略\n\n接下来让我们深入探讨网关缓存机制。这不仅是一个缓存层，更是高并发稳定性的核心基石。\n\n- **过期控制：** 过期控制通过 `ttl_ms` 决定缓存存活时间。\n- **安全传输：** 安全传输通过 `--strict-tls` 启用严格校验证书。\n\n更多参数详见 [配置文档](./config.md)。",
+      "after": "---\ntitle: 网关缓存策略\n---\n\n## 缓存策略\n\n网关缓存层的存活时长由 `ttl_ms` 控制；若需开启严格的证书校验，可在启动参数中传入 `--strict-tls`。完整配置项说明见 [配置文档](./config.md)。"
+    },
+    {
+      "id": "zh_gen_essay",
+      "kind": "SF",
+      "lang": "zh",
+      "mode": "general",
+      "is_markdown": false,
+      "topic": "专栏评论（假对比 + 戏剧性碎片 + 口号收尾 + 客服残留）",
+      "before": "好问题！这不仅仅是一次工具升级，更是写作习惯的重塑。没有冗余步骤。没有反复切换。旧的工作流彻底结束了。这才是真正的效率跃迁。希望这对你有帮助！",
+      "after": "这次工具升级省掉了几个冗余步骤，平时写东西也不用再在多个窗口之间来回切换，整个写作流程顺畅了不少。"
+    },
+    {
+      "id": "en_acad_embedded_rtos",
+      "kind": "SF",
+      "lang": "en",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "Embedded Systems Report (anonymized Turnitin-calibrated case: FreeRTOS + ESP32 + WoT TD 1.1)",
+      "before": "When elderly people live on their own, an unnoticed fall can quickly become dangerous. Uploading raw motion data nonstop to a remote server is slow, wastes Wi-Fi power, and exposes daily activity data. For this assignment, we built a Secure Edge Fall Detector on an ESP32 DevKitC running FreeRTOS in Wokwi. The ESP32 reads an MPU-6050 6-axis IMU over I2C and drives two local alerts: a red LED (with a 220 ohm resistor) on GPIO 26 and a piezo buzzer on GPIO 25. Following the five-layer embedded software stack (Hardware, Drivers/HAL, RTOS Kernel, Middleware, Application), fall checks run directly on the ESP32 within 50 ms. Local alarms fire immediately even if Wi-Fi drops, while JSON status updates and alerts go over MQTT with TLS (port 8883) to a cloud broker. We also wrote a W3C Web of Things (WoT) Thing Description 1.1 so a separate Python client can discover the broker and topics on its own (Figure 1).\n\nIf we used a single Arduino super-loop, Wi-Fi or TLS handshakes would stall the loop for 1 to 3 seconds and could miss a fall completely. FreeRTOS fits the ESP32 well (KB-range RAM, no MMU, millisecond boot) and gives preemptive priority scheduling (Amazon Web Services, 2024). We set the sampling period to 50 ms (20 Hz) since human fall impacts usually last around 100 to 300 ms; 20 Hz catches the spike cleanly without overloading I2C or the CPU. Stack sizes match each task's needs: mqttTask gets 8192 bytes for TLS handshakes and JSON buffers, while sensorTask uses 4096 bytes. A FreeRTOS Mutex (serialMutex) with priority inheritance guards UART prints so logs from both tasks do not overlap (Table 2).\n\nUsing vTaskDelayUntil() locks each wake-up to an absolute RTOS tick, keeping the 20 Hz rate steady even when I2C read times vary slightly. Local alarm duration checks use overflow-safe math (int32_t)(nowMs - ledOffAtMs) >= 0. If Wi-Fi drops, mqttTask retries connecting before calling xQueueReceive(), so unsent packets stay buffered inside eventQueue; if a publish fails mid-drop, xQueueSendToFront() puts the packet back at the front. When a long outage fills all 10 slots, sensorTask still never blocks: normal 5 s heartbeats are dropped (droppedCount++), whereas a FALL_DETECTED alert removes the oldest item via xQueueReceive() and pushes the emergency alert straight in.\n\nHosting an HTTP server or heavy XML/SOAP stack on an MCU eats RAM and causes firewall headaches. Using Message-Oriented Middleware (MOM) with MQTTS gives us a 2-byte minimum header, clean publisher/subscriber decoupling, and retained telemetry so newly opened clients see the latest state immediately. To avoid tying external apps to our firmware code, we wrote a W3C WoT Thing Description 1.1 file (wot/thing_description.json; Kaebisch et al., 2023). It specifies basic_sc security, an observable telemetry property, and a fallDetected event mapped to mqtts:// forms (Appendix A). Validating it in the W3C TD Playground passed JSON, JSON Schema, JSON-LD, and Additional Checks (Appendix B, Figure 4).",
+      "after": "Continuous streaming of raw motion telemetry to a remote server wastes Wi-Fi energy, introduces network latency, and exposes the daily routines of elderly residents who live alone. Because an unnoticed fall requires immediate intervention, we have built a Secure Edge Fall Detector on an ESP32 DevKitC running FreeRTOS inside Wokwi (Figure 1). The ESP32 polls an MPU-6050 6-axis IMU over I2C and checks for falls locally on the ESP32 within 50 ms. Local alarms work offline. Even when Wi-Fi drops, a red LED (with a 220 ohm resistor) on GPIO 26 and a piezo buzzer on GPIO 25 are triggered right away. Encrypted JSON alerts and periodic status updates are published over MQTT with TLS on port 8883 to a cloud broker across the five-layer embedded software stack (Hardware, Drivers/HAL, RTOS Kernel, Middleware, Application). We have also authored a W3C Web of Things (WoT) Thing Description 1.1 file so that an independent Python client can discover the broker and topics on its own.\n\nA single Arduino super-loop blocks for 1 to 3 seconds during Wi-Fi or TLS handshakes, so FreeRTOS was selected instead to match the ESP32 constraints (KB-range RAM, no MMU, and millisecond boot times) with preemptive priority scheduling (Amazon Web Services, 2024). Human fall impacts typically last 100 to 300 ms. A 50 ms (20 Hz) sampling period was therefore chosen to capture impact peaks reliably without overloading I2C or the CPU at 20 Hz. Task stacks follow each workload: mqttTask is allocated 8192 bytes for TLS handshakes and JSON buffers, whereas sensorTask is given 4096 bytes, and serialMutex prevents overlapping UART logs (Table 2).\n\nTiming jitter on the I2C bus is absorbed by calling vTaskDelayUntil(), which anchors every wake-up of sensorTask to an absolute RTOS tick and preserves a steady 20 Hz rate. Local alarm timers rely on overflow-safe math via (int32_t)(nowMs - ledOffAtMs) >= 0. During outages, mqttTask retries the connection before calling xQueueReceive(), so pending packets stay buffered inside eventQueue, while failed publishes are placed back at the head by xQueueSendToFront(). When an extended outage fills all 10 slots, sensorTask still does not block: normal 5 s heartbeats are discarded (droppedCount++), whereas an urgent FALL_DETECTED alert removes the oldest item via xQueueReceive() and inserts the alert immediately.\n\nRunning HTTP or XML/SOAP on an MCU consumes too much RAM and complicates firewall traversal. Message-Oriented Middleware (MOM) with MQTTS avoids that overhead. It keeps the minimum header to 2 bytes, separates publishers from subscribers, and retains telemetry so newly connected clients see the latest state immediately. To avoid coupling external apps directly to our firmware code, we have defined a W3C WoT Thing Description 1.1 document (wot/thing_description.json; Kaebisch et al., 2023) specifying basic_sc security, an observable telemetry property, and a fallDetected event mapped to mqtts:// forms (Appendix A). All checks in the W3C TD Playground (JSON, JSON Schema, JSON-LD, and Additional Checks) were passed successfully (Appendix B, Figure 4)."
+    },
+    {
+      "id": "en_acad_nlp_abstract",
+      "kind": "SF",
+      "lang": "en",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "English NLP Abstract (Kobak/Liang Tier-1 excess vocabulary + trailing -ing)",
+      "before": "In the rapidly evolving landscape of multilingual NLP, this study delves into intricate cross-lingual transfer mechanisms, showcasing a pivotal adapter framework and underscoring its multifaceted potential. It is not just a parameter-efficient module; it is a testament to meticulous engineering. On low-resource benchmarks, our model achieves 87.3% accuracy and F1 = 92.1, fostering seamless cross-domain adaptation.",
+      "after": "Transferring pretrained language models to low-resource languages often degrades accuracy when parallel training data are scarce. In this paper, we have evaluated a lightweight adapter architecture designed specifically for cross-lingual alignment. Across our low-resource evaluation benchmarks, the proposed model reached 87.3% accuracy with an F1 = 92.1 score, and it remained stable when applied to unseen domains."
+    },
+    {
+      "id": "en_tech_storage",
+      "kind": "SF",
+      "lang": "en",
+      "mode": "technical",
+      "is_markdown": true,
+      "topic": "English Storage Engine Doc (staged opener + not-X-but-Y + copula avoidance + code/link AST)",
+      "before": "Let's dive in! RocksDB serves as a pivotal embedded storage engine and boasts configurable write buffers. It's not just a key-value store; it's a seamless backbone for low-latency services. Pass `--compaction` during maintenance to reclaim space. See [tuning](./tuning.md) for details.\n\n```bash\nrocksdb_cli --compaction --threads 4\n```",
+      "after": "RocksDB is an embedded key-value storage engine that provides configurable write buffers for low-latency services. When you need to reclaim disk space during maintenance, pass `--compaction` as shown in [tuning](./tuning.md).\n\n```bash\nrocksdb_cli --compaction --threads 4\n```"
+    },
+    {
+      "id": "zh_snf_human_methods",
+      "kind": "SNF",
+      "lang": "zh",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "规范中文实验方法与统计结论（SNF 防误杀：合规被动 + 精确数据 + 引用）",
+      "before": "切片于 4℃ 下避光固定 24 h，随后采用激光共聚焦显微镜测定荧光强度[18]。统计分析表明，日均使用时长与焦虑评分呈正相关（r = 0.34, p < 0.01），但受限于横断面设计，现有数据尚不足以确认两者的因果方向。",
+      "after": "切片于 4℃ 下避光固定 24 h，随后采用激光共聚焦显微镜测定荧光强度[18]。统计分析表明，日均使用时长与焦虑评分呈正相关（r = 0.34, p < 0.01），但受限于横断面设计，现有数据尚不足以确认两者的因果方向。"
+    },
+    {
+      "id": "en_snf_human_empirical",
+      "kind": "SNF",
+      "lang": "en",
+      "mode": "academic",
+      "is_markdown": false,
+      "topic": "Clean English Empirical Engineering Prose (SNF baseline: natural FWR + mixed voice + hyphenated compound)",
+      "before": "When a single Arduino super-loop handles both network retries and sensor polling, TLS handshakes can delay local alarms and cause a lot of timing jitter. We have verified the dual-task firmware across three evaluation scenarios. On the standard benchmark, the pruned student network retained 96.4% of baseline accuracy while reducing peak VRAM usage by 38% (Table 2). Each task stack was sized to match its observed peak memory requirement during stress testing.",
+      "after": "When a single Arduino super-loop handles both network retries and sensor polling, TLS handshakes can delay local alarms and cause a lot of timing jitter. We have verified the dual-task firmware across three evaluation scenarios. On the standard benchmark, the pruned student network retained 96.4% of baseline accuracy while reducing peak VRAM usage by 38% (Table 2). Each task stack was sized to match its observed peak memory requirement during stress testing."
+    }
+  ]
+}

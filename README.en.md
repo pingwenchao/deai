@@ -3,7 +3,7 @@
 [简体中文](./README.md) | **English**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-informational.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.1.0-informational.svg)](./CHANGELOG.md)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
 
@@ -76,10 +76,30 @@ python scripts/scan_ai.py manuscript.docx --mode academic
 # 2. Verify a rewrite preserves every number, citation, code block, and link
 python scripts/verify_rewrite.py original.md rewritten.md --mode academic
 
-# 3. Run package manifest validation & unit tests
+# 3. Pinpoint sentence-level predictability hotspots (auto: HF if installed, else zero-dep stats proxy)
+python scripts/ppl_heatmap.py manuscript.md --mode academic --html heatmap.html
+
+# 4. Run reproducible 10-case bilingual benchmark gate, manifest validation & unit tests
+python scripts/run_benchmark.py --check --markdown
 python scripts/validate_package.py
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## Reproducible Benchmark Summary
+
+Full per-case results, anonymized Turnitin case study, and community multi-detector submission protocol: [evals/BENCHMARK_REPORT.md](./evals/BENCHMARK_REPORT.md).
+
+| Metric (10 cases: 8 SF + 2 SNF) | Value |
+| :--- | :---: |
+| SF High-Tell Elimination Rate | **100.0%** |
+| Protected-Span Fidelity Rate | **100.0%** |
+| Zero-Hallucination Rate | **100.0%** |
+| Over-Reduction Violation Rate | **0.0%** (0/8) |
+| SNF False-Positive Rate | **0.0%** (0/2) |
+| Mean SF Sequence Edit / 3-gram Novelty | 66.3% / 86.5% |
+| Mean SF EN Function-Word Ratio | `0.271` |
 
 ---
 

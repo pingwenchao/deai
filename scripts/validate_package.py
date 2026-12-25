@@ -136,6 +136,8 @@ def main() -> int:
         "references/en-patterns.md",
         "references/academic-sections.md",
         "references/detector-principles.md",
+        "evals/benchmark.md",
+        "evals/BENCHMARK_REPORT.md",
     ]:
         validate_relative_links(doc)
 

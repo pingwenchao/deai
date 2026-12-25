@@ -1,3 +1,4 @@
+import math
 import tempfile
 import unittest
 import zipfile
@@ -9,6 +10,8 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import ppl_heatmap  # noqa: E402
+import run_benchmark  # noqa: E402
 import scan_ai  # noqa: E402
 import verify_rewrite  # noqa: E402
 
@@ -249,6 +252,71 @@ class TestDeAIVerifier(unittest.TestCase):
         self.assertFalse(rep["passed"], msg=rep)
         warn_ids = {w["rule_id"] for w in rep["over_reduction_warnings"]}
         self.assertIn("en_over_compressed_rewrite", warn_ids)
+
+
+class TestPplHeatmapAndBenchmark(unittest.TestCase):
+    def test_ppl_math_and_tier_classification(self) -> None:
+        ppl = ppl_heatmap.compute_ppl_from_logprobs([-1.0, -2.0, -3.0])
+        self.assertAlmostEqual(ppl, round(math.exp(2.0), 2), places=2)
+        self.assertEqual(ppl_heatmap.classify_ppl_tier(10.5, "en", is_proxy=False), "hot")
+        self.assertEqual(ppl_heatmap.classify_ppl_tier(22.0, "en", is_proxy=False), "warm")
+        self.assertEqual(ppl_heatmap.classify_ppl_tier(45.0, "en", is_proxy=False), "safe")
+        self.assertEqual(ppl_heatmap.classify_ppl_tier(20.0, "zh", is_proxy=True), "hot")
+        self.assertEqual(ppl_heatmap.classify_ppl_tier(35.0, "zh", is_proxy=True), "warm")
+        self.assertEqual(ppl_heatmap.classify_ppl_tier(65.0, "zh", is_proxy=True), "safe")
+
+    def test_ppl_openai_logprobs_parser(self) -> None:
+        sent1 = "This sentence is predictable."
+        sent2 = "Quixotic calibration surprises."
+        full_text = f"{sent1} {sent2}"
+        # Mock /v1/completions logprobs payload with BOS None token
+        payload = {
+            "choices": [
+                {
+                    "logprobs": {
+                        "tokens": ["<bos>", "This sentence", " is predictable.", " Quixotic", " calibration surprises."],
+                        "token_logprobs": [None, -0.5, -0.5, -4.0, -4.0],
+                        "text_offset": [0, 0, 13, 29, 39],
+                    }
+                }
+            ]
+        }
+        rows = ppl_heatmap.parse_openai_completion_logprobs(payload, [sent1, sent2], full_text, lang="en")
+        self.assertEqual(len(rows), 2)
+        self.assertAlmostEqual(rows[0]["score"], round(math.exp(0.5), 2), places=2)
+        self.assertEqual(rows[0]["tier"], "hot")
+        self.assertAlmostEqual(rows[1]["score"], round(math.exp(4.0), 2), places=2)
+        self.assertEqual(rows[1]["tier"], "safe")
+        summary = ppl_heatmap.summarize_curve(rows)
+        self.assertEqual(summary["top_hotspots"][0]["text"], sent1)
+
+    def test_ppl_stats_proxy_and_html_export(self) -> None:
+        sample = (
+            "近年来，随着深度学习技术的飞速发展，图像分割受到了广泛关注。"
+            "在低对比度病灶边缘处，常规编码器容易出现边界粘连。"
+            "实验表明模型在测试集上的 Dice 系数为 91.4%[12]。"
+        )
+        rep = ppl_heatmap.analyze_heatmap(sample, backend="stats", mode="academic", lang="zh")
+        self.assertTrue(rep["meta"]["is_proxy"])
+        self.assertEqual(rep["meta"]["metric_type"], "proxy_predictability")
+        self.assertEqual(rep["summary"]["sentence_count"], 3)
+        html_out = ppl_heatmap.render_html_heatmap(rep)
+        self.assertIn("DeAI Sentence Predictability Heatmap", html_out)
+        self.assertIn("NOT</strong> neural perplexity", html_out)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "heatmap.html"
+            out_file.write_text(html_out, encoding="utf-8")
+            self.assertTrue(out_file.exists())
+            self.assertGreater(out_file.stat().st_size, 500)
+
+    def test_benchmark_corpus_passes_gate(self) -> None:
+        report = run_benchmark.run_all()
+        s = report["summary"]
+        self.assertTrue(s["passed"], msg=s)
+        self.assertEqual(s["sf_high_tell_elimination_pct"], 100.0)
+        self.assertEqual(s["protected_span_pass_rate_pct"], 100.0)
+        self.assertEqual(s["over_reduction_violations"], 0)
+        self.assertEqual(s["snf_false_positives"], 0)
 
 
 if __name__ == "__main__":

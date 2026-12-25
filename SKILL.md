@@ -6,7 +6,7 @@ description: |
   Use when users ask to humanize text, lower AI or AIGC detection scores, reduce false positives on AI detectors, remove AI tells, rewrite high-risk paragraphs from an AIGC report, or mention "降低AI率", "降AIGC率", "去AI味", "论文降重", "AIGC检测", "改得像人写的", or "/deai".
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # DeAI: Bilingual AIGC Rate Reducer & Prose Humanizer
@@ -62,7 +62,7 @@ If the user provides paragraph scores from CNKI / CQVIP / Turnitin / GPTZero:
 
 ## Closed-Loop Workflow
 
-Locate the skill root directory (`<skill-root>`, the folder containing this `SKILL.md`) when invoking helper scripts. Both scripts use **only the Python 3 standard library** and natively read `.txt`, `.md` (AST-aware prose extraction), and `.docx`.
+Locate the skill root directory (`<skill-root>`, the folder containing this `SKILL.md`) when invoking helper scripts. All core scripts use **only the Python 3 standard library** and natively read `.txt`, `.md` (AST-aware prose extraction), and `.docx`.
 
 ### Step 1: Lock Protected Spans & Run Diagnostic Scan
 
@@ -73,7 +73,14 @@ Locate the skill root directory (`<skill-root>`, the folder containing this `SKI
    # Or scan inline text:
    python "<skill-root>/scripts/scan_ai.py" --text "<text>" --mode general
    ```
-3. Review the flagged high-severity syntactic tells, statistical uniformity (`Burstiness CV < 0.35`, paragraph symmetry, comma/dash density), and section patterns.
+3. *(Optional, for pinpoint sentence-level targeting)* Run the Perplexity / predictability hotspot heatmap plugin:
+   ```bash
+   # Auto-selects local HuggingFace LM if torch+transformers installed, else zero-dep stats proxy
+   python "<skill-root>/scripts/ppl_heatmap.py" "<path>" --mode academic --html heatmap.html
+   # Or connect an OpenAI-compatible server (llama.cpp / vLLM / LM Studio) for true token PPL:
+   python "<skill-root>/scripts/ppl_heatmap.py" "<path>" --backend openai --base-url http://localhost:8080/v1 --model <model>
+   ```
+4. Review the flagged high-severity syntactic tells, statistical uniformity (`Burstiness CV < 0.35`, paragraph symmetry, comma/dash density), sentence-level hotspots, and section patterns.
 
 ### Step 2: Round 1 — Subtract AI Fingerprints (减法去痕)
 
@@ -145,3 +152,4 @@ Clean but rhythmically flat or hyper-compressed prose still triggers statistical
 - [references/en-patterns.md](./references/en-patterns.md) — 22 high-signal English AIGC patterns integrating Kobak/Liang excess vocabulary (`arXiv:2406.07016`, `arXiv:2404.01268`), Turnitin anti-compression patterns, and Wikipedia *Signs of AI writing*.
 - [references/academic-sections.md](./references/academic-sections.md) — Section-specific discourse blueprints (*Abstract, Introduction, Related Work, Methods, Experiments, Conclusion*, and *Oral Defense → Written Thesis*).
 - [references/detector-principles.md](./references/detector-principles.md) — Technical mechanics and false-positive traps of CNKI 3.0, CQVIP, Wanfang, Turnitin, GPTZero, and LLM token watermarks.
+- [evals/BENCHMARK_REPORT.md](./evals/BENCHMARK_REPORT.md) — Reproducible 10-case bilingual benchmark report, anonymized Turnitin case study, and community submission protocol.

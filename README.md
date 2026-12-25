@@ -3,7 +3,7 @@
 **简体中文** | [English](./README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-informational.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.1.0-informational.svg)](./CHANGELOG.md)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
 
@@ -157,6 +157,43 @@ python scripts/scan_ai.py --text "近年来，随着技术的飞速发展..." --
 python scripts/verify_rewrite.py original.md rewritten.md --mode academic
 ```
 
+### 3. 逐句困惑度 / 热点定位插件：`scripts/ppl_heatmap.py`
+
+零顶层依赖，把文章拆成逐句热度图，优先锁定最可预测（最易被 Turnitin/GPTZero 标蓝）的高危句动刀：
+
+```bash
+# 零依赖开箱即用（自动检测 torch+transformers；未安装时使用压缩增益+3-gram 代理指标，绝不冒充神经 PPL）
+python scripts/ppl_heatmap.py paper.docx --mode academic --html heatmap.html
+
+# 连接本地 HuggingFace 模型（计算真实 token 级 PPL + GLTR Top-10 比例，中文推荐 Qwen/Qwen2.5-0.5B）
+python scripts/ppl_heatmap.py paper.md --backend hf --model Qwen/Qwen2.5-0.5B --html heatmap.html
+
+# 连接 llama.cpp / vLLM / LM Studio 等 OpenAI 兼容端点（echo+logprobs）
+python scripts/ppl_heatmap.py paper.md --backend openai --base-url http://localhost:8080/v1 --model <model>
+```
+
+---
+
+## 公开可复现评测基准（Benchmark）
+
+完整 10 例中英双语语料、逐例明细、脱敏 Turnitin 实证复盘及社区多平台提交规范见 [evals/BENCHMARK_REPORT.md](./evals/BENCHMARK_REPORT.md)。一键复现：
+
+```bash
+python scripts/run_benchmark.py --check --markdown
+```
+
+| 指标（10 例：8 SF 待改 + 2 SNF 防误杀） | 结果 |
+| :--- | :---: |
+| SF 高危 AI 指纹消除率 | **100.0%** |
+| 受保护片段（数字/引用/代码/链接）保真率 | **100.0%** |
+| 零幻觉率（无新增虚假数据或引用） | **100.0%** |
+| 过度降重（口语/超压缩）违规率 | **0.0%** (0/8) |
+| SNF 规范人类文本误杀率 | **0.0%** (0/2) |
+| 平均 SF 结构修改率 / 3-gram 新颖度 | 66.3% / 86.5% |
+| 英文改后平均功能词占比（FWR） | `0.271` |
+
+> **真实外部检测器实证（脱敏嵌入式系统报告）**：原稿 Turnitin AI **75%** / 查重 **4%**；`v1.0` 超压缩反例（`-26.1%`，FWR `0.177`）已被 `v2.0+` 门禁直接判为 `FAILED_GUARDRAILS`；`v2.1` 自动重构版（`+4.9%`，FWR `0.254`）与人工微调终稿（查重 **1%**，FWR `0.287`）本地风险均为 `LOW`（未实测的外部检测器分数一律标注 `Pending`，绝不编造）。
+
 ---
 
 ## 仓库目录结构
@@ -175,12 +212,16 @@ deai/
 │   ├── en-patterns.md                # 英文 22 类高危模式（含 Kobak/Liang 超额词表与 Turnitin 防压缩/防单调语态）
 │   ├── academic-sections.md          # 论文全章节（摘要/引言/综述/方法/实验/结论/答辩稿）破局指南
 │   └── detector-principles.md        # 知网 3.0 / 维普 / Turnitin / GPTZero / 水印原理护栏
-├── scripts/                          # 零第三方依赖 Python 标准库工具链
+├── scripts/                          # 零顶层依赖 Python 工具链
 │   ├── scan_ai.py                    # 双语 AST 感知 AIGC 指纹与语域越界扫描器
 │   ├── verify_rewrite.py             # 改前改后事实保真、结构修改率与风险对比验收器
+│   ├── ppl_heatmap.py                # 逐句困惑度/热点定位插件（hf/openai/ollama/stats + HTML 热力图）
+│   ├── run_benchmark.py              # 10 例中英双语可复现 Benchmark 自动化跑分与 CI 门禁
 │   └── validate_package.py           # 跨平台插件清单与文档链接完整性校验脚本
 ├── evals/
-│   └── benchmark.md                  # 双向评测基准（SF 该改 / SNF 防误杀与防口语化）
+│   ├── benchmark.md                  # 双向评测规则说明（SF 该改 / SNF 防误杀）
+│   ├── BENCHMARK_REPORT.md           # 公开评测报告、脱敏 Turnitin 复盘与社区提交规范
+│   └── cases/corpus.json             # 10 例无隐私双语评测语料（6 中 + 4 英）
 ├── tests/
 │   └── test_deai.py                  # 扫描器、验收器与 .docx/.md 解析单元测试
 ├── .claude-plugin/                   # Claude Code 插件市场清单
