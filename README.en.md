@@ -3,7 +3,7 @@
 [简体中文](./README.md) | **English**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-2.1.0-informational.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.2.0-informational.svg)](./CHANGELOG.md)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
 
@@ -29,9 +29,11 @@ Unlike prompt-only humanizers that accidentally inject slang into research paper
    - Enforces distinct guardrails for **`academic`** (SCI/Turnitin/CNKI/CQVIP — zero contractions, zero colloquial drift, unified terminology, mixed present-perfect/passive voice, and **anti-hyper-compression** so rewrites keep natural function-word scaffolding instead of triggering Turnitin's AI-paraphrase classifier), **`technical`** (engineering docs & PRs — decision-first, 100% code/CLI/link AST preservation), and **`general`** (essays & blogs — voice-sample calibration).
 2. **Zero Hallucination & Protected-Span Locking**
    - Never invents fake dataset breakdowns, lab anomalies, or citations to "sound human." Preserves epistemic certainty (`may` never becomes `proves`; correlation never becomes causation).
-3. **Zero-Dependency Dual CLI Toolchain + Human-in-the-Loop Workflow (`scripts/`)**
-   - `scan_ai.py`: AST-aware prose extraction for Markdown & native stdlib `.docx` reading; measures sentence-length Burstiness (`CV`), paragraph symmetry, Kobak/Liang high-excess English vocabulary, LLM compression verbs & participial `-ing` tails, Chinese micro-syntactic tells, and **over-reduction alarms**.
-   - `verify_rewrite.py`: Audits `original` vs. `rewritten` files (including after your final human phrasing pass) to guarantee **zero dropped or hallucinated numbers/citations**, **100% intact Markdown code/math/links**, structural edit depth, and anti-compression checks.
+3. **Zero-Dependency Multi-Tool CLI Toolchain + Interactive `--hitl` Workflow (`scripts/`)**
+   - `scan_ai.py`: AST-aware prose extraction for `.md`, **`.tex`**, and native stdlib `.docx`; measures Burstiness (`CV`), **sliding-window localized hotspots** (EN 250w / ZH 400 CJK chars), **Chinese implicit statistical fingerprints** (clause-pacing CV, opening isomorphism, skeleton density), Kobak/Liang high-excess English vocabulary, LLM compression verbs & participial `-ing` tails, and **over-reduction alarms**.
+   - `verify_rewrite.py`: Audits `original` vs. `rewritten` files for **zero dropped or hallucinated numbers/citations**, **100% intact Markdown & LaTeX AST**, **epistemic certainty / negation / numeric bound preservation**, structural edit depth, anti-compression checks, and standalone **side-by-side HTML diff reports** (`--html`).
+   - `ppl_heatmap.py`: Per-sentence perplexity & predictability hotspot plugin with **Fast-DetectGPT conditional probability curvature** on the `hf` backend (`hf` / `openai` / `ollama` / zero-dep `stats` proxy + HTML heatmap).
+   - `docx_patch.py`: Zero-dependency lossless `.docx` patcher emitting native **Word Track Changes** (`<w:del>/<w:ins>`) while preserving formatting and skipping math/drawing paragraphs by default.
 
 ---
 
@@ -70,16 +72,20 @@ pi install git:github.com/pingwenchao/deai
 ## Standalone CLI Usage
 
 ```bash
-# 1. Scan a .txt, .md, or .docx file for AI fingerprints & register violations
-python scripts/scan_ai.py manuscript.docx --mode academic
+# 1. Scan a .txt, .md, .tex, or .docx file for AI fingerprints, sliding windows & register violations
+python scripts/scan_ai.py manuscript.tex --mode academic
 
-# 2. Verify a rewrite preserves every number, citation, code block, and link
-python scripts/verify_rewrite.py original.md rewritten.md --mode academic
+# 2. Verify a rewrite (numbers, citations, Markdown/LaTeX AST, epistemic/polarity gate) + HTML diff
+python scripts/verify_rewrite.py original.md rewritten.md --mode academic --html diff.html
 
-# 3. Pinpoint sentence-level predictability hotspots (auto: HF if installed, else zero-dep stats proxy)
+# 3. Pinpoint sentence-level predictability hotspots (auto: HF w/ Fast-DetectGPT curvature, else stats proxy)
 python scripts/ppl_heatmap.py manuscript.md --mode academic --html heatmap.html
 
-# 4. Run reproducible 10-case bilingual benchmark gate, manifest validation & unit tests
+# 4. Lossless .docx Word Track Changes round-trip (--hitl workflow)
+python scripts/docx_patch.py extract manuscript.docx -o paras.json
+python scripts/docx_patch.py apply manuscript.docx patches.json -o manuscript_deai.docx --track-changes --verify --mode academic
+
+# 5. Run reproducible 10-case bilingual benchmark gate, manifest validation & unit tests
 python scripts/run_benchmark.py --check --markdown
 python scripts/validate_package.py
 python -m unittest discover -s tests -v

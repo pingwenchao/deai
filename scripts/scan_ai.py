@@ -3,7 +3,8 @@
 scan_ai.py — Bilingual AST-Aware AIGC Fingerprint & Register Guardrail Scanner.
 
 Zero third-party dependencies (Python 3.9+ standard library only).
-Supports .txt, .md (strips frontmatter/code/tables/math before prose metrics), and .docx.
+Supports .txt, .md (strips frontmatter/code/tables/math before prose metrics), .tex (strips
+LaTeX preamble/comments/math/figure/table/code environments), and .docx.
 
 Detects:
   1. Macro statistical fingerprints (sentence-length Burstiness CV, paragraph symmetry)
@@ -80,6 +81,25 @@ ZH_PAIRED_DE_YU_RE = re.compile(
 
 ZH_ZAI_ZHONG_RE = re.compile(r"在[\u4e00-\u9fffA-Za-z0-9]{2,16}(?:中|过程中|背景下|条件下)[，,]?")
 ZH_JINXING_RE = re.compile(r"(?:对[^\n，。！？；]{1,18})?进行了?[\u4e00-\u9fff]{2,6}")
+
+ZH_SKELETON_RE = re.compile(
+    r"通过|基于|结合|实现|提升|有效|显著|从而|进而|旨在|进行|具有|表明|显示|该|其"
+)
+
+_ZH_OPENING_BUCKETS: list[tuple[str, re.Pattern[str]]] = [
+    ("result_intro", re.compile(r"^(?:实验结果|结果显示|结果表明|测试结果|统计分析|分析表明|数据显示|研究表明)")),
+    ("self_ref", re.compile(r"^(?:本文|本研究|本系统|本节|本方法|该方法|作者|我们)")),
+    ("connector", re.compile(r"^(?:此外|另外|与此同时|同时|然而|但是|因此|从而|进而|进一步|综上|总之)")),
+    ("prep_frame", re.compile(r"^(?:在|通过|基于|借助|利用|针对|围绕|对于)")),
+    ("demo_subj", re.compile(r"^(?:这一|这种|这些|该|此|其)")),
+]
+
+LATEX_NON_PROSE_ENVS = (
+    "equation", "align", "gather", "multline", "eqnarray", "flalign",
+    "tabular", "tabularx", "longtable", "figure", "table",
+    "lstlisting", "verbatim", "minted", "algorithm", "algorithmic",
+    "tikzpicture", "thebibliography",
+)
 
 ZH_COLLOQUIAL_ACADEMIC = {
     "slang": [
@@ -315,6 +335,58 @@ def strip_markdown_to_prose(raw_md: str) -> str:
     return text.strip()
 
 
+def strip_latex_to_prose(raw_tex: str) -> str:
+    """Strip LaTeX preamble, comments, non-prose environments, and commands before prose scanning."""
+    text = raw_tex
+    # Extract body between \begin{document} and \end{document} if present
+    doc_match = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", text, flags=re.DOTALL)
+    if doc_match:
+        text = doc_match.group(1)
+    # Remove unescaped % line comments
+    text = re.sub(r"(?<!\\)%[^\n]*", "", text)
+    # Remove non-prose environments (including starred variants like equation*, align*)
+    env_pat = "|".join(LATEX_NON_PROSE_ENVS)
+    text = re.sub(
+        rf"\\begin\{{(?:{env_pat})\*?\}}.*?\\end\{{(?:{env_pat})\*?\}}",
+        "\n\n",
+        text,
+        flags=re.DOTALL,
+    )
+    # Remove display math $$...$$ and \[...\]
+    text = re.sub(r"\$\$.*?\$\$", " ", text, flags=re.DOTALL)
+    text = re.sub(r"\\\[.*?\\\]", " ", text, flags=re.DOTALL)
+    # Remove sectioning headings (structural labels, not prose sentences)
+    text = re.sub(
+        r"\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{[^{}]*\}",
+        "\n\n",
+        text,
+    )
+    # Remove citations, labels, cross-references, and bibliography commands
+    text = re.sub(r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^{}]*\}", "", text)
+    text = re.sub(r"\\(?:label|ref|eqref|autoref|cref|Cref|pageref|bibliography|bibliographystyle)\{[^{}]*\}", "", text)
+    # Neutralize inline math and inline code commands
+    text = re.sub(r"(?<!\\)\$[^$\n]+(?<!\\)\$", "MATH", text)
+    text = re.sub(r"\\\(.*?\\\)", "MATH", text, flags=re.DOTALL)
+    text = re.sub(r"\\texttt\{([^{}]*)\}", "CODE", text)
+    # Unwrap common formatting commands (iterate to handle simple nesting)
+    for _ in range(3):
+        updated = re.sub(
+            r"\\(?:textbf|emph|textit|underline|textrm|textsf|textsc)\{([^{}]*)\}",
+            r"\1",
+            text,
+        )
+        if updated == text:
+            break
+        text = updated
+    # Remove remaining standalone LaTeX commands (keep punctuation/spacing)
+    text = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", text)
+    # Collapse leftover braces and excessive horizontal spaces while preserving paragraph breaks
+    text = re.sub(r"[{}]", "", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 def load_document(filepath: str) -> tuple[str, str, str]:
     """Return (raw_text, prose_text, ext)."""
     path = Path(filepath)
@@ -327,6 +399,8 @@ def load_document(filepath: str) -> tuple[str, str, str]:
     raw = path.read_text(encoding="utf-8")
     if ext in {".md", ".markdown", ".mdx"}:
         return raw, strip_markdown_to_prose(raw), ext
+    if ext == ".tex":
+        return raw, strip_latex_to_prose(raw), ext
     return raw, raw, ext
 
 
@@ -346,6 +420,7 @@ def infer_mode(raw_text: str, requested_mode: str) -> str:
     academic_signals = [
         r"\[\d+(?:\s*[-,–]\s*\d+)*\]",
         r"\b(?:et\s+al\.|abstract|methodology|p\s*<\s*0\.0\d)\b",
+        r"\\(?:cite[a-zA-Z]*|begin\{(?:equation|align|figure|table|document)\}|section)\b",
         r"(?:摘要|关键词|引言|文献综述|本研究|本文方法|实验结果|方差分析)",
     ]
     hits = sum(1 for pat in academic_signals if re.search(pat, raw_text, re.IGNORECASE))
@@ -556,11 +631,179 @@ def analyze_en_style_signals(prose: str) -> dict[str, Any]:
     }
 
 
+def _classify_zh_opening(sent: str) -> str:
+    cleaned = re.sub(r"^[“\"'‘（(\s]+", "", sent.strip())
+    for bucket, pat in _ZH_OPENING_BUCKETS:
+        if pat.match(cleaned):
+            return bucket
+    cjk_chars = "".join(ch for ch in cleaned if "\u4e00" <= ch <= "\u9fff")
+    return f"prefix:{cjk_chars[:2]}" if len(cjk_chars) >= 2 else "other"
+
+
+def analyze_zh_style_signals(prose: str, paragraphs: list[str]) -> dict[str, Any]:
+    """
+    Detect covert/implicit Chinese AIGC statistical fingerprints:
+      1. Uniform comma-delimited clause pacing (CV of clause lengths)
+      2. Sentence-opening syntactic isomorphism (consecutive identical opening buckets)
+      3. High-frequency skeleton token density per 100 CJK chars
+    """
+    cjk_total = sum(1 for ch in prose if "\u4e00" <= ch <= "\u9fff")
+
+    # 1. Clause-pacing CV (comma/semicolon/colon delimited clauses >= 4 CJK chars)
+    clause_lens: list[int] = []
+    for raw_clause in re.split(r"[，,；;：:。！？!?]+", prose):
+        cjk_len = sum(1 for ch in raw_clause if "\u4e00" <= ch <= "\u9fff")
+        if cjk_len >= 4:
+            clause_lens.append(cjk_len)
+
+    if len(clause_lens) >= 2:
+        c_avg = sum(clause_lens) / len(clause_lens)
+        c_var = sum((x - c_avg) ** 2 for x in clause_lens) / len(clause_lens)
+        clause_cv = round((c_var ** 0.5) / max(c_avg, 1e-6), 3)
+    else:
+        clause_cv = 0.0
+
+    # 2. Sentence-opening isomorphism
+    all_sents: list[str] = []
+    for para in paragraphs:
+        all_sents.extend(split_sentences(para, "zh"))
+    buckets = [_classify_zh_opening(s) for s in all_sents]
+    max_consec_run = 0
+    max_run_bucket = ""
+    cur_run = 0
+    prev_b = ""
+    for b in buckets:
+        if b == "other":
+            cur_run = 0
+            prev_b = ""
+            continue
+        if b == prev_b:
+            cur_run += 1
+        else:
+            cur_run = 1
+            prev_b = b
+        if cur_run > max_consec_run:
+            max_consec_run = cur_run
+            max_run_bucket = b
+
+    non_other = [b for b in buckets if b != "other"]
+    dominant_bucket = ""
+    dominant_ratio = 0.0
+    if non_other:
+        counts: dict[str, int] = {}
+        for b in non_other:
+            counts[b] = counts.get(b, 0) + 1
+        dominant_bucket, top_cnt = max(counts.items(), key=lambda kv: kv[1])
+        dominant_ratio = round(top_cnt / len(non_other), 3)
+
+    # 3. Skeleton density per 100 CJK chars
+    skeleton_hits = ZH_SKELETON_RE.findall(prose)
+    skeleton_per_100 = round(len(skeleton_hits) / max(cjk_total, 1) * 100, 2) if cjk_total > 0 else 0.0
+
+    return {
+        "cjk_chars": cjk_total,
+        "clause_count": len(clause_lens),
+        "clause_pacing_cv": clause_cv,
+        "sentence_count": len(all_sents),
+        "opening_max_consecutive_run": max_consec_run,
+        "opening_max_run_bucket": max_run_bucket,
+        "opening_dominant_bucket": dominant_bucket,
+        "opening_dominant_ratio": dominant_ratio,
+        "skeleton_hits": len(skeleton_hits),
+        "skeleton_per_100_cjk": skeleton_per_100,
+    }
+
+
+def _unit_size(text: str, lang: str) -> int:
+    if lang == "zh":
+        return sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    return len(text.split())
+
+
+def analyze_sliding_windows(
+    paragraphs: list[str],
+    lang: str,
+    mode: str,
+) -> dict[str, Any]:
+    """
+    Scan long documents with overlapping sliding windows (EN 250w / ZH 400 CJK chars, 50% step)
+    so localized AI paragraphs diluted by human prose still surface as hotspots.
+    """
+    window_size = 400 if lang == "zh" else 250
+    step_size = window_size // 2
+    para_sizes = [_unit_size(p, lang) for p in paragraphs]
+    total_size = sum(para_sizes)
+
+    if len(paragraphs) < 2 or total_size < int(1.2 * window_size):
+        return {
+            "enabled": False,
+            "window_size": window_size,
+            "step_size": step_size,
+            "window_count": 0,
+            "hot_windows": [],
+        }
+
+    windows: list[dict[str, Any]] = []
+    start = 0
+    seen_spans: set[tuple[int, int]] = set()
+    while start < len(paragraphs):
+        acc = 0
+        end = start
+        while end < len(paragraphs) and (acc < window_size or end == start):
+            acc += para_sizes[end]
+            end += 1
+        span = (start + 1, end)  # 1-indexed inclusive
+        if span not in seen_spans:
+            seen_spans.add(span)
+            win_prose = "\n\n".join(paragraphs[start:end])
+            win_res = analyze_text(
+                win_prose,
+                prose_text=win_prose,
+                mode=mode,
+                lang=lang,
+                _skip_windows=True,
+            )
+            sig_cnt = win_res["summary"]["high_issues"] + win_res["summary"]["medium_issues"]
+            top_rules = [x["rule_id"] for x in win_res["ai_tell_issues"][:4]]
+            windows.append(
+                {
+                    "paragraphs": f"P{span[0]}-P{span[1]}",
+                    "start_paragraph": span[0],
+                    "end_paragraph": span[1],
+                    "size": acc,
+                    "risk": win_res["summary"]["overall_risk"],
+                    "high_issues": win_res["summary"]["high_issues"],
+                    "medium_issues": win_res["summary"]["medium_issues"],
+                    "signal_count": sig_cnt,
+                    "rules": top_rules,
+                }
+            )
+        if end >= len(paragraphs):
+            break
+        # Advance by at least step_size (minimum 1 paragraph)
+        moved = 0
+        next_start = start
+        while next_start < end and moved < step_size:
+            moved += para_sizes[next_start]
+            next_start += 1
+        start = max(next_start, start + 1)
+
+    hot_windows = [w for w in windows if w["signal_count"] >= 2 or w["high_issues"] >= 1]
+    return {
+        "enabled": True,
+        "window_size": window_size,
+        "step_size": step_size,
+        "window_count": len(windows),
+        "hot_windows": hot_windows,
+    }
+
+
 def analyze_text(
     raw_text: str,
     prose_text: str | None = None,
     mode: str = "auto",
     lang: str = "auto",
+    _skip_windows: bool = False,
 ) -> dict[str, Any]:
     prose = strip_markdown_to_prose(raw_text) if prose_text is None else prose_text
     detected_lang = detect_language(prose or raw_text) if lang == "auto" else lang
@@ -990,6 +1233,82 @@ def analyze_text(
                 [f"passives={en_style_signals['passive_count']}", f"perfects={en_style_signals['present_perfect_count']}"],
             )
 
+    zh_style_signals: dict[str, Any] | None = None
+    if detected_lang == "zh":
+        zh_style_signals = analyze_zh_style_signals(prose, paragraphs)
+        c_cnt = zh_style_signals["clause_count"]
+        c_cv = zh_style_signals["clause_pacing_cv"]
+        if c_cnt >= 12 and c_cv < 0.20:
+            add_issue(
+                "zh_uniform_clause_pacing",
+                "high",
+                f"Chinese comma-delimited clauses are overly uniform (CV={c_cv} < 0.20 across {c_cnt} clauses).",
+                "Break even clause pacing by combining short parallel phrases or inserting a crisp short judgment.",
+                [f"clause_cv={c_cv}"],
+            )
+        elif c_cnt >= 8 and c_cv < 0.25:
+            add_issue(
+                "zh_uniform_clause_pacing",
+                "medium",
+                f"Chinese clause pacing is somewhat uniform (CV={c_cv} < 0.25 across {c_cnt} clauses).",
+                "Vary comma-clause length so rhythm alternates naturally between concise and detailed segments.",
+                [f"clause_cv={c_cv}"],
+            )
+
+        run_len = zh_style_signals["opening_max_consecutive_run"]
+        dom_ratio = zh_style_signals["opening_dominant_ratio"]
+        sent_cnt = zh_style_signals["sentence_count"]
+        if sent_cnt >= 4 and (run_len >= 4 or (sent_cnt >= 5 and dom_ratio >= 0.65)):
+            add_issue(
+                "zh_opening_isomorphism",
+                "high",
+                f"Consecutive Chinese sentences share isomorphic openings (max_run={run_len} [{zh_style_signals['opening_max_run_bucket']}], dominant={dom_ratio}).",
+                "Alternate sentence openings between subject, observation, condition, and concrete finding.",
+                [f"run={run_len}:{zh_style_signals['opening_max_run_bucket']}", f"dominant={dom_ratio}"],
+            )
+        elif sent_cnt >= 4 and (run_len == 3 or (sent_cnt >= 5 and dom_ratio >= 0.55)):
+            add_issue(
+                "zh_opening_isomorphism",
+                "medium",
+                f"Repeated Chinese sentence-opening pattern (max_run={run_len} [{zh_style_signals['opening_max_run_bucket']}], dominant={dom_ratio}).",
+                "Vary the syntactic lead-in of adjacent sentences instead of repeating the same frame.",
+                [f"run={run_len}:{zh_style_signals['opening_max_run_bucket']}"],
+            )
+
+        cjk_len = zh_style_signals["cjk_chars"]
+        skel_rate = zh_style_signals["skeleton_per_100_cjk"]
+        if cjk_len >= 180 and skel_rate >= 6.5:
+            add_issue(
+                "zh_skeleton_density",
+                "high",
+                f"High density of Chinese LLM skeleton tokens ({skel_rate}/100 CJK chars >= 6.5; {zh_style_signals['skeleton_hits']} hits).",
+                "Trim boilerplate frame words (通过/基于/实现/有效/显著/该/其/从而/进行) and use concrete domain verbs.",
+                [f"skeleton_per_100={skel_rate}"],
+            )
+        elif cjk_len >= 180 and skel_rate >= 5.0:
+            add_issue(
+                "zh_skeleton_density",
+                "medium",
+                f"Elevated density of Chinese skeleton tokens ({skel_rate}/100 CJK chars >= 5.0).",
+                "Replace generic frame connectors with direct causal or empirical phrasing.",
+                [f"skeleton_per_100={skel_rate}"],
+            )
+
+    sliding_windows: dict[str, Any] | None = None
+    if not _skip_windows:
+        sliding_windows = analyze_sliding_windows(paragraphs, detected_lang, resolved_mode)
+        hot_wins = sliding_windows["hot_windows"]
+        if hot_wins:
+            win_labels = [f"{w['paragraphs']}({w['risk']}:{w['signal_count']})" for w in hot_wins]
+            add_issue(
+                "sliding_window_hotspot",
+                "high" if len(hot_wins) >= 2 else "medium",
+                f"Sliding-window scan flagged {len(hot_wins)}/{sliding_windows['window_count']} localized hotspot window(s) "
+                f"(size={sliding_windows['window_size']} {'CJK chars' if detected_lang == 'zh' else 'words'}).",
+                "Prioritize rewriting the flagged paragraph spans to eliminate localized AI pockets.",
+                win_labels,
+            )
+
     high_cnt = sum(1 for x in issues if x["severity"] == "high")
     high_signal_hits = sum(x["count"] for x in issues if x["severity"] == "high")
     med_cnt = sum(1 for x in issues if x["severity"] == "medium")
@@ -1010,6 +1329,10 @@ def analyze_text(
     }
     if en_style_signals is not None:
         metrics_payload["en_style_signals"] = en_style_signals
+    if zh_style_signals is not None:
+        metrics_payload["zh_style_signals"] = zh_style_signals
+    if sliding_windows is not None:
+        metrics_payload["sliding_windows"] = sliding_windows
 
     return {
         "summary": {
@@ -1054,6 +1377,19 @@ def format_report(result: dict[str, Any]) -> str:
             f"Passives/Perfects={en_sig['passive_count']}/{en_sig['present_perfect_count']} | "
             f"Participial -ing Tails={len(en_sig['participial_ing_tails'])} | "
             f"Compressed Verbs={len(en_sig['compression_verbs'])}"
+        )
+    zh_sig = result["metrics"].get("zh_style_signals")
+    if zh_sig:
+        lines.append(
+            f"ZH Style      : Clause-Pacing CV={zh_sig['clause_pacing_cv']} ({zh_sig['clause_count']} clauses) | "
+            f"Opening Run={zh_sig['opening_max_consecutive_run']} | "
+            f"Skeleton={zh_sig['skeleton_per_100_cjk']}/100 CJK"
+        )
+    sw = result["metrics"].get("sliding_windows")
+    if sw and sw.get("enabled"):
+        hot_str = ", ".join(f"{w['paragraphs']}({w['risk']})" for w in sw["hot_windows"]) or "None"
+        lines.append(
+            f"Windows       : {sw['window_count']} window(s) @ {sw['window_size']} | Hotspots: {hot_str}"
         )
     lines.append("")
 
@@ -1106,8 +1442,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="DeAI bilingual AST-aware AIGC fingerprint & register scanner."
     )
-    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, or .docx file")
-    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, or .docx file")
+    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, .tex, or .docx file")
+    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, .tex, or .docx file")
     parser.add_argument("--text", "-t", help="Inline text string to scan")
     parser.add_argument(
         "--mode",

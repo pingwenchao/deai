@@ -10,6 +10,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import docx_patch  # noqa: E402
 import ppl_heatmap  # noqa: E402
 import run_benchmark  # noqa: E402
 import scan_ai  # noqa: E402
@@ -317,6 +318,193 @@ class TestPplHeatmapAndBenchmark(unittest.TestCase):
         self.assertEqual(s["protected_span_pass_rate_pct"], 100.0)
         self.assertEqual(s["over_reduction_violations"], 0)
         self.assertEqual(s["snf_false_positives"], 0)
+
+
+class TestV22AlgorithmsAndFeatures(unittest.TestCase):
+    def test_fast_detect_gpt_curvature_math(self) -> None:
+        # Sharp distribution [0.8, 0.2] repeated over 4 steps; picking index 0 every time yields positive curvature
+        p_hi, p_lo = 0.8, 0.2
+        row = [math.log(p_hi), math.log(p_lo)]
+        curv_ai = ppl_heatmap.compute_fast_detect_curvature([row] * 4, [0, 0, 0, 0])
+        curv_low = ppl_heatmap.compute_fast_detect_curvature([row] * 4, [1, 1, 1, 1])
+        self.assertGreater(curv_ai, 0.9)
+        self.assertLess(curv_low, -1.0)
+        # Stronger peaked sequence (60 tokens) yields curvature > 2.0 ('hot')
+        row_peaked = [math.log(0.92), math.log(0.08)]
+        curv_hot = ppl_heatmap.compute_fast_detect_curvature([row_peaked] * 60, [0] * 60)
+        self.assertGreaterEqual(curv_hot, 2.0)
+        self.assertEqual(ppl_heatmap.classify_curvature_tier(curv_hot), "hot")
+        self.assertEqual(ppl_heatmap.classify_curvature_tier(1.2), "warm")
+        self.assertEqual(ppl_heatmap.classify_curvature_tier(0.3), "safe")
+        summary = ppl_heatmap.summarize_curve(
+            [{"paragraph": 1, "sentence_index": 1, "text": "A.", "score": 12.0, "tier": "hot", "curvature": curv_hot, "curvature_tier": "hot"}]
+        )
+        self.assertEqual(summary["mean_curvature"], curv_hot)
+
+    def test_sliding_window_hotspot_detection(self) -> None:
+        clean_para = (
+            "Each sensor sample is collected over the I2C bus and stored inside a bounded ring buffer "
+            "before the main control task inspects the tilt angle. When the battery drops below the "
+            "configured warning floor, a status packet is sent to the monitoring dashboard so operators "
+            "can plan maintenance during the next scheduled inspection shift. Power draw during idle "
+            "intervals remains well within the thermal budget of the sealed plastic enclosure."
+        )
+        hot_para = (
+            "In the rapidly evolving landscape of embedded systems, this study delves into intricate "
+            "telemetry pipelines, showcasing a pivotal architecture and underscoring its multifaceted "
+            "value. It is not just a monitor; it is a testament to meticulous engineering, fostering "
+            "seamless reliability across distributed edge clusters."
+        )
+        # 5 clean paragraphs diluted around 1 hot AI pocket
+        doc = "\n\n".join([clean_para, clean_para, hot_para, clean_para, clean_para])
+        res = scan_ai.analyze_text(doc, mode="academic", lang="en")
+        sw = res["metrics"]["sliding_windows"]
+        self.assertTrue(sw["enabled"])
+        self.assertGreaterEqual(sw["window_count"], 2)
+        self.assertGreaterEqual(len(sw["hot_windows"]), 1)
+        rule_ids = {x["rule_id"] for x in res["ai_tell_issues"]}
+        self.assertIn("sliding_window_hotspot", rule_ids)
+
+    def test_chinese_implicit_statistical_fingerprints(self) -> None:
+        covert_zh = (
+            "通过构建特征融合模块，基于多层残差连接结构，结合动态权重分配机制，实现端到端联合优化。\n\n"
+            "通过引入自适应损失函数，基于跨尺度语义对齐策略，结合通道注意力筛选机制，实现边界精度显著提升。\n\n"
+            "通过采用轻量级解码网络，基于分阶段参数剪枝方案，结合量化感知训练流程，实现推理能耗有效降低。\n\n"
+            "通过设计多任务协同框架，基于联合正则化约束条件，结合数据增强采样策略，实现泛化能力显著增强。\n\n"
+            "通过建立分层检索索引，基于向量空间相似性度量，结合动态阈值重排机制，实现查询效率显著提升。"
+        )
+        res = scan_ai.analyze_text(covert_zh, mode="academic", lang="zh")
+        rule_ids = {x["rule_id"] for x in res["ai_tell_issues"]}
+        self.assertIn("zh_uniform_clause_pacing", rule_ids)
+        self.assertIn("zh_opening_isomorphism", rule_ids)
+        self.assertIn("zh_skeleton_density", rule_ids)
+
+    def test_epistemic_escalation_and_negation_loss_caught(self) -> None:
+        # 1. Escalation + negation loss + bound loss must fail
+        orig = (
+            "Our preliminary analysis suggests that the cache may not improve latency when batch size is <= 16. "
+            "Results indicate potential gains under higher load."
+        )
+        bad_rew = (
+            "Our analysis definitely proves that the cache improves latency when batch size is 16. "
+            "Results show guaranteed gains under higher load."
+        )
+        bad_rep = verify_rewrite.verify_pair(orig, orig, bad_rew, bad_rew, mode="academic", lang="en")
+        self.assertFalse(bad_rep["passed"], msg=bad_rep)
+        self.assertFalse(bad_rep["epistemic_audit"]["passed"])
+        ep_ids = {x["rule_id"] for x in bad_rep["epistemic_audit"]["issues"]}
+        self.assertIn("epistemic_escalation", ep_ids)
+        self.assertIn("negation_loss", ep_ids)
+        self.assertIn("bound_loss", ep_ids)
+
+        # Render standalone side-by-side HTML diff
+        html_diff = verify_rewrite.render_html_diff(orig, bad_rew, bad_rep)
+        self.assertIn("DeAI Side-by-Side Diff Report", html_diff)
+        self.assertIn("FAILED_GUARDRAILS", html_diff)
+        self.assertIn('<del class="d">', html_diff)
+        self.assertIn('<ins class="i">', html_diff)
+
+        # 2. Strawman removal ("not just X, but Y") must NOT trigger negation_loss
+        straw_orig = "It is not just a parser, but a fast streaming engine for logs."
+        straw_rew = "This tool is a fast streaming engine designed for log processing."
+        straw_rep = verify_rewrite.verify_pair(straw_orig, straw_orig, straw_rew, straw_rew, mode="technical", lang="en")
+        self.assertTrue(straw_rep["epistemic_audit"]["passed"], msg=straw_rep["epistemic_audit"])
+
+    def test_latex_ast_stripping_and_protection(self) -> None:
+        tex_orig = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "% Comment with delve and 999% should be ignored.\n"
+            "\\section{Methodology}\n"
+            "In our evaluation \\cite{vaswani2017}, the loss $\\mathcal{L} = 0.42$ remained below 5\\% "
+            "(see Table~\\ref{tab:res}).\n"
+            "\\begin{equation}\\label{eq:loss}\n"
+            "y = Wx + b\n"
+            "\\end{equation}\n"
+            "\\end{document}\n"
+        )
+        prose = scan_ai.strip_latex_to_prose(tex_orig)
+        self.assertNotIn("delve", prose)
+        self.assertNotIn("\\begin{equation}", prose)
+        self.assertNotIn("\\cite{vaswani2017}", prose)
+        self.assertIn("MATH", prose)
+
+        # Good rewrite preserving LaTeX AST passes
+        tex_good = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "% Comment untouched.\n"
+            "\\section{Methodology}\n"
+            "Across our experiments \\cite{vaswani2017}, the objective $\\mathcal{L} = 0.42$ stayed under 5\\% "
+            "as summarized in Table~\\ref{tab:res}.\n"
+            "\\begin{equation}\\label{eq:loss}\n"
+            "y = Wx + b\n"
+            "\\end{equation}\n"
+            "\\end{document}\n"
+        )
+        good_rep = verify_rewrite.verify_pair(tex_orig, prose, tex_good, scan_ai.strip_latex_to_prose(tex_good), is_latex=True, mode="academic")
+        self.assertTrue(good_rep["passed"], msg=good_rep)
+
+        # Broken \ref or inline math fails
+        tex_bad = tex_good.replace("\\ref{tab:res}", "\\ref{tab:missing}").replace("0.42", "0.99")
+        bad_rep = verify_rewrite.verify_pair(tex_orig, prose, tex_bad, scan_ai.strip_latex_to_prose(tex_bad), is_latex=True, mode="academic")
+        self.assertFalse(bad_rep["passed"])
+        self.assertFalse(bad_rep["protected_spans"]["latex_ast_preserved"]["refs_and_labels"])
+        self.assertFalse(bad_rep["protected_spans"]["latex_ast_preserved"]["inline_math"])
+
+    def test_docx_patch_extract_and_track_changes_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            in_docx = Path(tmp) / "in.docx"
+            out_docx = Path(tmp) / "out.docx"
+            doc_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+                '<w:body>'
+                '<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr>'
+                '<w:r><w:rPr><w:b/></w:rPr><w:t>This study delves into cache eviction across 4 nodes.</w:t></w:r></w:p>'
+                '<w:p><m:oMath><m:r><m:t>x+y</m:t></m:r></m:oMath><w:r><w:t>Equation paragraph.</w:t></w:r></w:p>'
+                '</w:body></w:document>'
+            )
+            custom_xml = b"<custom>untouched-byte-for-byte</custom>"
+            with zipfile.ZipFile(in_docx, "w") as zf:
+                zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+                zf.writestr("customXml/item1.xml", custom_xml)
+
+            extracted = docx_patch.extract_paragraphs(in_docx)
+            self.assertEqual(len(extracted), 2)
+            self.assertTrue(extracted[0]["editable"])
+            self.assertEqual(extracted[0]["style"], "Normal")
+            self.assertTrue(extracted[1]["has_math"])
+            self.assertFalse(extracted[1]["editable"])
+
+            patches = [
+                {"index": 1, "text": "We examine how cache eviction behaves across all 4 nodes."},
+                {"index": 2, "text": "Should be skipped automatically."},
+            ]
+            summary = docx_patch.apply_patches(
+                in_docx,
+                patches,
+                out_docx,
+                track_changes=True,
+                author="DeAI-Test",
+                verify=True,
+                mode="academic",
+            )
+            self.assertEqual(summary["applied_paragraphs"], [1])
+            self.assertEqual(summary["skipped_complex_paragraphs"], [2])
+            self.assertTrue(summary["verification"]["passed"], msg=summary["verification"])
+
+            with zipfile.ZipFile(out_docx, "r") as zf:
+                self.assertEqual(zf.read("customXml/item1.xml"), custom_xml)
+                out_xml = zf.read("word/document.xml").decode("utf-8")
+                self.assertIn("w:del", out_xml)
+                self.assertIn("w:delText", out_xml)
+                self.assertIn("w:ins", out_xml)
+                self.assertIn('w:author="DeAI-Test"', out_xml)
+                self.assertIn("<w:b />", out_xml.replace("<w:b/>", "<w:b />"))
+                self.assertIn("We examine how cache eviction behaves across all 4 nodes.", out_xml)
+                self.assertIn("Equation paragraph.", out_xml)
 
 
 if __name__ == "__main__":

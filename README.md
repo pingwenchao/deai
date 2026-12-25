@@ -3,7 +3,7 @@
 **简体中文** | [English](./README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-2.1.0-informational.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.2.0-informational.svg)](./CHANGELOG.md)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
 
@@ -139,11 +139,12 @@ pi install git:github.com/pingwenchao/deai
 
 ### 1. 诊断扫描器：`scripts/scan_ai.py`
 
-支持中文与英文自动识别、Markdown AST 剥离、`.docx` 免依赖直读、段落级风险分级（High / Medium / Low）、**功能词占比与防超压缩检测、LLM 压缩抽象动词 / 句尾 `-ing` 分词尾巴 / 语态单调性诊断**，以及**过度口语化/电报体反向报警**：
+支持中文与英文自动识别、Markdown / **LaTeX (`.tex`)** AST 剥离、`.docx` 免依赖直读、段落级风险分级（High / Medium / Low）、**滑动窗口局部热点定位（英文 250 词 / 中文 400 字，50% 重叠步长）**、**中文隐式统计指纹（分句节奏方差、句首同构、骨架词密度）**、**英文功能词占比与防超压缩检测、LLM 压缩抽象动词 / 句尾 `-ing` 分词尾巴 / 语态单调性诊断**，以及**过度口语化/电报体反向报警**：
 
 ```bash
-# 扫描 Markdown / TXT / DOCX 文件
+# 扫描 Markdown / LaTeX / TXT / DOCX 文件
 python scripts/scan_ai.py paper.docx --mode academic
+python scripts/scan_ai.py manuscript.tex --mode academic
 
 # 扫描单段字符串并输出 JSON
 python scripts/scan_ai.py --text "近年来，随着技术的飞速发展..." --mode academic --json
@@ -151,25 +152,37 @@ python scripts/scan_ai.py --text "近年来，随着技术的飞速发展..." --
 
 ### 2. 改写双盲验收器：`scripts/verify_rewrite.py`
 
-对比 `原稿` 与 `改写稿`，自动审计：**数字与百分比是否 100% 守恒（防漏数据 & 防编造数据）**、**文献引用 `[12]` / `(Zhang et al., 2024)` 是否完整**、**Markdown 代码/公式/URL 是否零破坏**、**英文防过度压缩红线拦截（防字数缩水 >15% 且功能词塌陷）与功能词占比前后对比**、**真实结构修改率**以及**前后 AI 风险下降幅度**：
+对比 `原稿` 与 `改写稿`，自动审计：**数字与百分比是否 100% 守恒（防漏数据 & 防编造数据）**、**文献引用 `[12]` / `(Zhang et al., 2024)` / `\cite{...}` 是否完整**、**Markdown / LaTeX AST（代码/公式/URL/`\label`/`\ref`/章节命令）是否零破坏**、**确定度与否定/边界语义门禁（拦截断言升级、非稻草人否定丢失、数值边界 `<=`/`>=`/`±`/`至少`/`不超过` 丢失）**、**英文防过度压缩红线拦截**、**真实结构修改率**与**独立并排 HTML Diff 报告（`--html`）**：
 
 ```bash
-python scripts/verify_rewrite.py original.md rewritten.md --mode academic
+python scripts/verify_rewrite.py original.md rewritten.md --mode academic --html diff.html
 ```
 
 ### 3. 逐句困惑度 / 热点定位插件：`scripts/ppl_heatmap.py`
 
-零顶层依赖，把文章拆成逐句热度图，优先锁定最可预测（最易被 Turnitin/GPTZero 标蓝）的高危句动刀：
+零顶层依赖，把文章拆成逐句热度图，优先锁定最可预测（最易被 Turnitin/GPTZero 标蓝）的高危句动刀；在 `hf` 后端同步输出 **Fast-DetectGPT 条件概率曲率（Bao et al., ICLR 2024）**：
 
 ```bash
 # 零依赖开箱即用（自动检测 torch+transformers；未安装时使用压缩增益+3-gram 代理指标，绝不冒充神经 PPL）
 python scripts/ppl_heatmap.py paper.docx --mode academic --html heatmap.html
 
-# 连接本地 HuggingFace 模型（计算真实 token 级 PPL + GLTR Top-10 比例，中文推荐 Qwen/Qwen2.5-0.5B）
+# 连接本地 HuggingFace 模型（计算真实 token 级 PPL + GLTR Top-10 比例 + Fast-DetectGPT 曲率，中文推荐 Qwen/Qwen2.5-0.5B）
 python scripts/ppl_heatmap.py paper.md --backend hf --model Qwen/Qwen2.5-0.5B --html heatmap.html
 
 # 连接 llama.cpp / vLLM / LM Studio 等 OpenAI 兼容端点（echo+logprobs）
 python scripts/ppl_heatmap.py paper.md --backend openai --base-url http://localhost:8080/v1 --model <model>
+```
+
+### 4. 无损 `.docx` Word 修订模式回填器：`scripts/docx_patch.py`（配合 `--hitl` 交互工作流）
+
+零依赖操作 OOXML，除 `word/document.xml` 外其余 ZIP 成员字节级原样保留；默认跳过含公式/插图段落，保留段落样式 `<w:pPr>` 与首 run 格式 `<w:rPr>`，直接生成 **Word 原生修订模式（`<w:del>/<w:ins>`）** 供作者逐条审阅接受或拒绝：
+
+```bash
+# 提取段落编号与可编辑状态
+python scripts/docx_patch.py extract manuscript.docx -o paras.json
+
+# 生成带 Word 修订标记的稿件并自动触发 verify_rewrite 保真复核
+python scripts/docx_patch.py apply manuscript.docx patches.json -o manuscript_deai.docx --track-changes --verify --mode academic
 ```
 
 ---
@@ -213,9 +226,10 @@ deai/
 │   ├── academic-sections.md          # 论文全章节（摘要/引言/综述/方法/实验/结论/答辩稿）破局指南
 │   └── detector-principles.md        # 知网 3.0 / 维普 / Turnitin / GPTZero / 水印原理护栏
 ├── scripts/                          # 零顶层依赖 Python 工具链
-│   ├── scan_ai.py                    # 双语 AST 感知 AIGC 指纹与语域越界扫描器
-│   ├── verify_rewrite.py             # 改前改后事实保真、结构修改率与风险对比验收器
-│   ├── ppl_heatmap.py                # 逐句困惑度/热点定位插件（hf/openai/ollama/stats + HTML 热力图）
+│   ├── scan_ai.py                    # 双语 AST 感知（.md/.tex/.docx）扫描器（含滑窗与中文隐式统计）
+│   ├── verify_rewrite.py             # 保真/确定度/否定边界门禁、LaTeX AST 校验与 HTML 并排 Diff
+│   ├── ppl_heatmap.py                # 逐句困惑度/Fast-DetectGPT 曲率热点插件（hf/openai/ollama/stats + HTML）
+│   ├── docx_patch.py                 # 零依赖无损 .docx Word 修订模式（<w:ins>/<w:del>）回填器
 │   ├── run_benchmark.py              # 10 例中英双语可复现 Benchmark 自动化跑分与 CI 门禁
 │   └── validate_package.py           # 跨平台插件清单与文档链接完整性校验脚本
 ├── evals/

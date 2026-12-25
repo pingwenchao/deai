@@ -2,6 +2,16 @@
 
 All notable changes to **DeAI** will be documented in this file.
 
+## [2.2.0] - 2026-12-26
+
+### Added
+- **Fast-DetectGPT Conditional Probability Curvature (`scripts/ppl_heatmap.py`)**: Added vectorized conditional probability curvature (Bao et al., ICLR 2024) inside the `hf` backend alongside `compute_fast_detect_curvature()` and `classify_curvature_tier()`, exposed in summary/terminal/HTML reports. (#4)
+- **Sliding-Window Localized Hotspot Scanner (`scripts/scan_ai.py`)**: Added overlapping sliding-window scans (EN 250 words / ZH 400 CJK chars, 50% step) to catch localized AI pockets diluted inside long documents. (#4)
+- **Chinese Implicit Statistical Fingerprints (`scripts/scan_ai.py`)**: Added covert Chinese AIGC diagnostics measuring comma-delimited clause-pacing CV (`zh_uniform_clause_pacing`), consecutive sentence-opening isomorphism (`zh_opening_isomorphism`), and high-frequency skeleton token density (`zh_skeleton_density`). (#5)
+- **Epistemic Certainty & Negation/Bound Diff Gate + HTML Diff (`scripts/verify_rewrite.py`)**: Added `audit_epistemic_and_polarity()` blocking certainty escalation, non-strawman negation loss, and dropped numeric bounds (`<=`, `>=`, `<`, `>`, `±`, `~`, `不超过/至少/约`), plus standalone side-by-side `--html` diff reports. (#6)
+- **Native LaTeX (`.tex`) AST Stripping & Protection (`scripts/scan_ai.py`, `scripts/ppl_heatmap.py`, `scripts/verify_rewrite.py`)**: Added `strip_latex_to_prose()` and `extract_latex_ast()` locking citations, labels/refs, math environments, inline math, and section commands. (#7)
+- **Lossless `.docx` Word Track Changes Patcher & Interactive `--hitl` Workflow (`scripts/docx_patch.py`, `SKILL.md`, `README.md`, `README.en.md`)**: Zero-dependency OOXML patcher supporting `extract` and `apply` with native `<w:del>/<w:ins>` revisions, byte-for-byte preservation of untouched zip members, math/drawing paragraph skip protection, run/paragraph style preservation, and optional `--verify`. (#8)
+
 ## [2.1.0] - 2026-12-26
 
 ### Added

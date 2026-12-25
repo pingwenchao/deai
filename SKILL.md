@@ -6,7 +6,7 @@ description: |
   Use when users ask to humanize text, lower AI or AIGC detection scores, reduce false positives on AI detectors, remove AI tells, rewrite high-risk paragraphs from an AIGC report, or mention "降低AI率", "降AIGC率", "去AI味", "论文降重", "AIGC检测", "改得像人写的", or "/deai".
 license: MIT
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # DeAI: Bilingual AIGC Rate Reducer & Prose Humanizer
@@ -62,7 +62,7 @@ If the user provides paragraph scores from CNKI / CQVIP / Turnitin / GPTZero:
 
 ## Closed-Loop Workflow
 
-Locate the skill root directory (`<skill-root>`, the folder containing this `SKILL.md`) when invoking helper scripts. All core scripts use **only the Python 3 standard library** and natively read `.txt`, `.md` (AST-aware prose extraction), and `.docx`.
+Locate the skill root directory (`<skill-root>`, the folder containing this `SKILL.md`) when invoking helper scripts. All core scripts use **only the Python 3 standard library** and natively read `.txt`, `.md` (AST-aware prose extraction), `.tex` (LaTeX AST stripping & locking), and `.docx`.
 
 ### Step 1: Lock Protected Spans & Run Diagnostic Scan
 
@@ -73,14 +73,14 @@ Locate the skill root directory (`<skill-root>`, the folder containing this `SKI
    # Or scan inline text:
    python "<skill-root>/scripts/scan_ai.py" --text "<text>" --mode general
    ```
-3. *(Optional, for pinpoint sentence-level targeting)* Run the Perplexity / predictability hotspot heatmap plugin:
+3. *(Optional, for pinpoint sentence-level targeting)* Run the Perplexity / predictability hotspot heatmap plugin (includes Fast-DetectGPT conditional probability curvature on the `hf` backend):
    ```bash
    # Auto-selects local HuggingFace LM if torch+transformers installed, else zero-dep stats proxy
    python "<skill-root>/scripts/ppl_heatmap.py" "<path>" --mode academic --html heatmap.html
    # Or connect an OpenAI-compatible server (llama.cpp / vLLM / LM Studio) for true token PPL:
    python "<skill-root>/scripts/ppl_heatmap.py" "<path>" --backend openai --base-url http://localhost:8080/v1 --model <model>
    ```
-4. Review the flagged high-severity syntactic tells, statistical uniformity (`Burstiness CV < 0.35`, paragraph symmetry, comma/dash density), sentence-level hotspots, and section patterns.
+4. Review flagged high-severity syntactic tells, Chinese implicit statistical signals (clause-pacing CV, sentence-opening isomorphism, skeleton density), sliding-window localized hotspots (250-word EN / 400-char ZH windows), statistical uniformity (`Burstiness CV < 0.35`, paragraph symmetry, comma/dash density), sentence-level hotspots, and section patterns.
 
 ### Step 2: Round 1 — Subtract AI Fingerprints (减法去痕)
 
@@ -125,13 +125,20 @@ Clean but rhythmically flat or hyper-compressed prose still triggers statistical
    - **Fidelity Gate**: Does every single number, unit, citation, negation, and qualifier match the source?
 2. **Automated Before/After Verification** (mandatory in File Mode; recommended for long pasted texts via temp files):
    ```bash
-   python "<skill-root>/scripts/verify_rewrite.py" "<original_file>" "<rewritten_file>" --mode academic
+   python "<skill-root>/scripts/verify_rewrite.py" "<original_file>" "<rewritten_file>" --mode academic --html diff.html
    ```
    Confirm that:
-   - `protected_spans.passed == true` (zero lost or hallucinated numbers, citations, formulas, code blocks, links, headings),
+   - `protected_spans.passed == true` (zero lost or hallucinated numbers, citations, formulas, code blocks, links, headings, and LaTeX AST constructs),
+   - `epistemic_audit.passed == true` (zero certainty escalation, non-strawman negation loss, or dropped numeric bounds),
    - `over_reduction_issues == 0` (including zero `en_over_compressed_rewrite`),
    - High-severity AI tells dropped to `0` (or minimal irreducible domain terms), and structural modification ratio meets the risk tier without violating register.
-   - **High-Stakes Recommendation**: When targeting Turnitin AI + AI-Paraphrase detection, advise the user to perform a brief human pass adjusting phrasing and adding project-specific voice details after automated verification.
+3. **Interactive `--hitl` & Lossless `.docx` Track Changes Workflow (Optional, Recommended for High-Stakes Papers)**:
+   - When the user passes `--hitl` or works on a `.docx` manuscript, keep final editorial control with the author:
+     ```bash
+     python "<skill-root>/scripts/docx_patch.py" extract manuscript.docx -o paras.json
+     python "<skill-root>/scripts/docx_patch.py" apply manuscript.docx patches.json -o manuscript_deai.docx --track-changes --verify --mode academic
+     ```
+   - Export paragraph-by-paragraph rewrites as native Word Track Changes (`<w:del>/<w:ins>`) plus `--html diff.html` so the user can accept/reject each edit inside Word, apply personal voice tweaks, and re-run `verify_rewrite.py` before Turnitin/CNKI submission.
 
 ---
 

@@ -64,6 +64,39 @@ def classify_ppl_tier(score: float, lang: str, is_proxy: bool = False) -> str:
     return "safe"
 
 
+def compute_fast_detect_curvature(
+    log_prob_rows: list[list[float]],
+    target_indices: list[int],
+) -> float:
+    """
+    Compute Fast-DetectGPT conditional probability curvature (Bao et al., ICLR 2024):
+      d(x) = sum_t (log p(x_t | x_<t) - E[log p(. | x_<t)]) / sqrt(sum_t Var[log p(. | x_<t)])
+    Higher positive curvature indicates text sits sharply above the model's expected log-prob (more AI-like).
+    """
+    if not log_prob_rows or len(log_prob_rows) != len(target_indices):
+        return 0.0
+    total_delta = 0.0
+    total_var = 0.0
+    for row, tgt in zip(log_prob_rows, target_indices):
+        if not row or tgt < 0 or tgt >= len(row):
+            continue
+        probs = [math.exp(max(min(lp, 0.0), -80.0)) for lp in row]
+        mean_lp = sum(p * lp for p, lp in zip(probs, row))
+        var_lp = sum(p * ((lp - mean_lp) ** 2) for p, lp in zip(probs, row))
+        total_delta += row[tgt] - mean_lp
+        total_var += var_lp
+    return round(total_delta / math.sqrt(max(total_var, 1e-8)), 3)
+
+
+def classify_curvature_tier(curvature: float) -> str:
+    """Classify Fast-DetectGPT conditional probability curvature tier."""
+    if curvature >= 2.0:
+        return "hot"
+    if curvature >= 1.0:
+        return "warm"
+    return "safe"
+
+
 def summarize_curve(sentence_rows: list[dict[str, Any]], top_k: int = 5) -> dict[str, Any]:
     """Summarize document-level score distribution and rank the lowest-score hotspots."""
     scores = [float(r["score"]) for r in sentence_rows if r.get("score") is not None]
@@ -78,6 +111,7 @@ def summarize_curve(sentence_rows: list[dict[str, Any]], top_k: int = 5) -> dict
             "hot_count": 0,
             "warm_count": 0,
             "safe_count": 0,
+            "mean_curvature": None,
             "top_hotspots": [],
         }
 
@@ -89,6 +123,8 @@ def summarize_curve(sentence_rows: list[dict[str, Any]], top_k: int = 5) -> dict
     hot_cnt = sum(1 for r in sentence_rows if r.get("tier") == "hot")
     warm_cnt = sum(1 for r in sentence_rows if r.get("tier") == "warm")
     safe_cnt = sum(1 for r in sentence_rows if r.get("tier") == "safe")
+    curvatures = [float(r["curvature"]) for r in sentence_rows if r.get("curvature") is not None]
+    mean_curvature = round(sum(curvatures) / len(curvatures), 3) if curvatures else None
 
     ranked = sorted(sentence_rows, key=lambda r: float(r["score"]))
     top_hotspots = [
@@ -99,6 +135,7 @@ def summarize_curve(sentence_rows: list[dict[str, Any]], top_k: int = 5) -> dict
             "score": r["score"],
             "tier": r["tier"],
             "text": r["text"],
+            **({"curvature": r["curvature"], "curvature_tier": r.get("curvature_tier")} if "curvature" in r else {}),
         }
         for idx, r in enumerate(ranked[:top_k], start=1)
     ]
@@ -113,6 +150,7 @@ def summarize_curve(sentence_rows: list[dict[str, Any]], top_k: int = 5) -> dict
         "hot_count": hot_cnt,
         "warm_count": warm_cnt,
         "safe_count": safe_cnt,
+        "mean_curvature": mean_curvature,
         "top_hotspots": top_hotspots,
     }
 
@@ -429,23 +467,32 @@ def _run_hf_backend(
             tensor = torch.tensor([input_ids], dtype=torch.long, device=device)
             logits = model(tensor).logits[0]  # [seq_len, vocab]
             log_probs = torch.log_softmax(logits[:-1, :], dim=-1)
+            probs = log_probs.exp()
+            mean_lp = (probs * log_probs).sum(dim=-1)
+            var_lp = (probs * (log_probs - mean_lp.unsqueeze(-1)) ** 2).sum(dim=-1)
             targets = tensor[0, 1:]
 
             # Score only the tokens belonging to the current sentence
             start_pos = max(len(prev_ids) - 1, 0)
             sent_log_probs: list[float] = []
             top10_hits = 0
+            delta_sum = 0.0
+            var_sum = 0.0
 
             for pos in range(start_pos, len(targets)):
                 tgt = targets[pos]
                 lp = float(log_probs[pos, tgt].item())
                 sent_log_probs.append(lp)
+                delta_sum += lp - float(mean_lp[pos].item())
+                var_sum += float(var_lp[pos].item())
                 top10 = torch.topk(log_probs[pos], k=min(10, log_probs.shape[-1])).indices
                 if bool((top10 == tgt).any().item()):
                     top10_hits += 1
 
             ppl = compute_ppl_from_logprobs(sent_log_probs)
             top10_ratio = round(top10_hits / max(len(sent_log_probs), 1), 3)
+            curvature = round(delta_sum / math.sqrt(max(var_sum, 1e-8)), 3)
+            curvature_tier = classify_curvature_tier(curvature)
             tier = classify_ppl_tier(ppl, lang, is_proxy=False)
 
             rows.append(
@@ -457,6 +504,8 @@ def _run_hf_backend(
                     "score": ppl,
                     "metric": "ppl",
                     "top10_ratio": top10_ratio,
+                    "curvature": curvature,
+                    "curvature_tier": curvature_tier,
                     "tier": tier,
                     "token_count": len(sent_log_probs),
                 }
@@ -541,7 +590,8 @@ def format_terminal_heatmap(report: dict[str, Any]) -> str:
         f"Backend  : {meta['backend']} ({meta['model']}) | Metric : {meta['metric_type']}",
         f"Language : {report['language'].upper()} | Mode : {report['mode']} | Sentences : {s['sentence_count']}",
         f"{label}: mean={s['mean']}  std={s['std']}  CV={s['cv']}  min={s['min']}  max={s['max']}",
-        f"Tiers    : HOT={s['hot_count']}  WARM={s['warm_count']}  SAFE={s['safe_count']}",
+        f"Tiers    : HOT={s['hot_count']}  WARM={s['warm_count']}  SAFE={s['safe_count']}"
+        + (f"  | Mean Curvature={s['mean_curvature']}" if s.get("mean_curvature") is not None else ""),
     ]
     if meta.get("is_proxy"):
         lines.append("Note     : Zero-dep proxy score (lower = more predictable). NOT neural PPL.")
@@ -551,6 +601,8 @@ def format_terminal_heatmap(report: dict[str, Any]) -> str:
     for row in report["sentences"]:
         badge = tier_badge.get(row["tier"], "[????]")
         extra = f" top10={row['top10_ratio']}" if "top10_ratio" in row else ""
+        if "curvature" in row:
+            extra += f" curv={row['curvature']:+.2f}"
         preview = row["text"]
         if len(preview) > 88:
             preview = preview[:85] + "..."
@@ -585,6 +637,8 @@ def render_html_heatmap(report: dict[str, Any]) -> str:
     for row in report["sentences"]:
         tier = row["tier"]
         extra = f" | GLTR top-10: {row['top10_ratio']}" if "top10_ratio" in row else ""
+        if "curvature" in row:
+            extra += f" | Fast-DetectGPT curv: {row['curvature']:+.3f} ({row.get('curvature_tier', '')})"
         tooltip = html_lib.escape(
             f"P{row['paragraph']}S{row['sentence_index']} | {row['metric']}={row['score']} | {tier.upper()}{extra}"
         )
@@ -643,6 +697,7 @@ def render_html_heatmap(report: dict[str, Any]) -> str:
     <div class="card"><div class="k">Hot (Edit First)</div><div class="v" style="color:#dc2626">{s['hot_count']}</div></div>
     <div class="card"><div class="k">Warm</div><div class="v" style="color:#ca8a04">{s['warm_count']}</div></div>
     <div class="card"><div class="k">Safe</div><div class="v" style="color:#16a34a">{s['safe_count']}</div></div>
+    {f'<div class="card"><div class="k">Mean Curvature</div><div class="v">{s["mean_curvature"]:+.3f}</div></div>' if s.get("mean_curvature") is not None else ""}
   </div>
   <div class="prose">
     {''.join(body_blocks)}
@@ -662,8 +717,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Per-sentence perplexity & predictability hotspot heatmap plugin for DeAI."
     )
-    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, or .docx file")
-    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, or .docx file")
+    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, .tex, or .docx file")
+    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, .tex, or .docx file")
     parser.add_argument("--text", "-t", help="Inline text string to analyze")
     parser.add_argument(
         "--backend",
