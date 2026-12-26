@@ -2,6 +2,16 @@
 
 All notable changes to **DeAI** will be documented in this file.
 
+## [3.0.0] - 2026-12-26
+
+### Added
+- **Curvature-Guided Best-of-N Local Hotspot Refiner (`scripts/refine_hotspots.py`)**: Added `rank` and `auto` subcommands that generate/score `N` semantic-equivalent variants for `HOT`/`HIGH` paragraphs using Fast-DetectGPT curvature (or PPL/proxy), `verify_rewrite` hard guardrails, and optional voice-profile alignment—automatically disqualifying hallucinating or over-compressed candidates. (#9)
+- **Quantitative Author Voice Fingerprint Extractor (`scripts/extract_voice.py`)**: Extracts measurable cadence, punctuation, ZH clause-pacing/skeleton/connector, and EN function-word/voice metrics into `voice_profile.json` with ready-to-use `prompt_guidance` and `check_voice_alignment()` integration in `verify_rewrite.py`. (#10)
+- **Automatic Domain Terminology & Acronym Lock (`scripts/verify_rewrite.py`)**: Automatically locks parenthetically defined abbreviations, recurring acronyms/identifiers, and optional user white-lists (`--terms` / `--terms-file`) to prevent silent terminology drift. (#11)
+- **`.docx` Table & Footnote Support (`scripts/scan_ai.py`, `scripts/docx_patch.py`)**: Extended reading, paragraph extraction, and native Word Track Changes patching to cover `<w:tbl>` table cells and `word/footnotes.xml` using both sequential `index` and `target_id` addressing (`body:pN`, `table:T:rR:cC:pP`, `footnote:ID:pP`). (#12)
+- **Multi-File LaTeX Project Traversal & Directory Batch Scanning (`scripts/scan_ai.py`)**: Added cycle-safe `resolve_latex_project()` expanding `\input` / `\include` directives and `scan_directory()` batch reporting across `.txt`, `.md`, `.tex`, and `.docx` repositories. (#13)
+- **Multi-Model Ensemble Curvature, CI v7, Visual Previews & Release Packaging (`scripts/ppl_heatmap.py`, `.github/workflows/ci.yml`, `assets/`, `scripts/build_release_zip.py`)**: Added geometric-mean PPL and arithmetic-mean curvature ensembling via `--models`; upgraded CI Actions to `v7` (eliminating Node 20 deprecation warnings); added real HTML heatmap and side-by-side diff previews to READMEs; added zero-dependency skill ZIP builder for one-click import. (#14)
+
 ## [2.2.0] - 2026-12-26
 
 ### Added

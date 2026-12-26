@@ -11,7 +11,9 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import docx_patch  # noqa: E402
+import extract_voice  # noqa: E402
 import ppl_heatmap  # noqa: E402
+import refine_hotspots  # noqa: E402
 import run_benchmark  # noqa: E402
 import scan_ai  # noqa: E402
 import verify_rewrite  # noqa: E402
@@ -505,6 +507,202 @@ class TestV22AlgorithmsAndFeatures(unittest.TestCase):
                 self.assertIn("<w:b />", out_xml.replace("<w:b/>", "<w:b />"))
                 self.assertIn("We examine how cache eviction behaves across all 4 nodes.", out_xml)
                 self.assertIn("Equation paragraph.", out_xml)
+
+
+class TestV30AlgorithmsAndFeatures(unittest.TestCase):
+    def test_best_of_n_hotspot_candidate_ranking(self) -> None:
+        orig = (
+            "In the evolving landscape of edge computing, this study delves into FreeRTOS scheduling "
+            "with a latency target of 50 ms across 4 nodes."
+        )
+        candidates = [
+            {
+                "id": "bad_halluc",
+                "text": "Our team measured FreeRTOS scheduling at 50 ms and 99.9% uptime across 4 nodes.",
+            },
+            {
+                "id": "bad_still_ai",
+                "text": "This study delves into pivotal FreeRTOS scheduling for 50 ms latency across 4 nodes.",
+            },
+            {
+                "id": "good_clean",
+                "text": (
+                    "We evaluate how FreeRTOS task scheduling behaves across 4 nodes when the "
+                    "system must meet a 50 ms latency target."
+                ),
+            },
+        ]
+        res = refine_hotspots.select_best_candidate(
+            orig, candidates, mode="academic", lang="en", backend="stats"
+        )
+        self.assertEqual(res["best"]["id"], "good_clean")
+        self.assertTrue(res["best"]["eligible"])
+        by_id = {c["id"]: c for c in res["candidates"]}
+        self.assertFalse(by_id["bad_halluc"]["eligible"])
+        self.assertLess(by_id["bad_halluc"]["selection_score"], by_id["good_clean"]["selection_score"])
+        self.assertLess(by_id["bad_still_ai"]["selection_score"], by_id["good_clean"]["selection_score"])
+
+    def test_voice_profile_extraction_and_alignment(self) -> None:
+        en_sample = (
+            "When a distributed broker loses connectivity, queued telemetry packets must be held "
+            "in memory without blocking the sensor loop. We have observed that bounded ring buffers "
+            "work reliably under short outages. However, long disconnections require priority-based "
+            "dropping so that emergency alerts are delivered first. Each task stack was sized to match "
+            "the observed peak memory footprint."
+        )
+        en_prof = extract_voice.extract_voice_profile([en_sample], lang="en")
+        self.assertEqual(en_prof["language"], "en")
+        self.assertIn("target_fwr_range", en_prof["en_metrics"])
+        self.assertIn("Match author voice (EN)", en_prof["prompt_guidance"])
+
+        rep_aligned = verify_rewrite.verify_pair(
+            en_sample, en_sample, en_sample, en_sample, mode="academic", lang="en", voice_profile=en_prof
+        )
+        self.assertTrue(rep_aligned["voice_alignment"]["aligned"])
+        self.assertGreaterEqual(rep_aligned["voice_alignment"]["alignment_score"], 90.0)
+
+        zh_sample = (
+            "低对比度病灶边缘常与周围组织重叠，常规分割网络容易漏检。"
+            "不过，在引入多尺度融合后，边界连续性明显改善；但计算开销也随之增加。"
+            "因此，本文进一步调整通道权重，以便在精度与延迟之间取得折中。"
+        )
+        zh_prof = extract_voice.extract_voice_profile([zh_sample], lang="zh")
+        self.assertEqual(zh_prof["language"], "zh")
+        self.assertIn("clause_pacing_cv", zh_prof["zh_metrics"])
+        self.assertIn("因此", zh_prof["zh_metrics"]["top_connectors"])
+
+    def test_domain_terminology_and_acronym_lock(self) -> None:
+        orig = (
+            "We wrote a Web of Things (WoT) descriptor using FreeRTOS and MQTT. "
+            "FreeRTOS schedules both tasks, while MQTT sends encrypted payloads over TLS."
+        )
+        good_rew = (
+            "A Web of Things (WoT) descriptor was authored for firmware running on FreeRTOS with MQTT. "
+            "Task scheduling is handled by FreeRTOS, and encrypted MQTT packets are sent over TLS."
+        )
+        good_rep = verify_rewrite.verify_pair(orig, orig, good_rew, good_rew, mode="academic", lang="en")
+        self.assertTrue(good_rep["terminology_audit"]["passed"], msg=good_rep["terminology_audit"])
+        self.assertIn("WoT", good_rep["terminology_audit"]["auto_locked_terms"])
+        self.assertIn("FreeRTOS", good_rep["terminology_audit"]["auto_locked_terms"])
+        self.assertIn("MQTT", good_rep["terminology_audit"]["auto_locked_terms"])
+
+        # Dropping auto-locked acronym or explicit term must fail
+        bad_rew = good_rew.replace("WoT", "smart-device").replace("MQTT", "broker-protocol")
+        bad_rep = verify_rewrite.verify_pair(
+            orig, orig, bad_rew, bad_rew, mode="academic", lang="en", locked_terms=["TLS"]
+        )
+        self.assertFalse(bad_rep["passed"])
+        self.assertFalse(bad_rep["terminology_audit"]["passed"])
+        self.assertIn("WoT", bad_rep["terminology_audit"]["dropped_terms"])
+        self.assertIn("MQTT", bad_rep["terminology_audit"]["dropped_terms"])
+
+    def test_docx_tables_and_footnotes_extract_and_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            in_docx = Path(tmp) / "complex.docx"
+            out_docx = Path(tmp) / "complex_out.docx"
+            doc_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body>'
+                '<w:p><w:r><w:t>Body intro paragraph.</w:t></w:r></w:p>'
+                '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Original table cell note.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+                '</w:body></w:document>'
+            )
+            fn_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>sep</w:t></w:r></w:p></w:footnote>'
+                '<w:footnote w:id="1"><w:p><w:r><w:t>Original footnote text.</w:t></w:r></w:p></w:footnote>'
+                '</w:footnotes>'
+            )
+            extra_bytes = b"<meta>preserve-me</meta>"
+            with zipfile.ZipFile(in_docx, "w") as zf:
+                zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+                zf.writestr("word/footnotes.xml", fn_xml.encode("utf-8"))
+                zf.writestr("customXml/keep.xml", extra_bytes)
+
+            full_text = scan_ai.read_docx_text(in_docx)
+            self.assertIn("Body intro paragraph.", full_text)
+            self.assertIn("Original table cell note.", full_text)
+            self.assertIn("Original footnote text.", full_text)
+            self.assertNotIn("sep", full_text)
+
+            paras = docx_patch.extract_paragraphs(in_docx)
+            self.assertEqual([p["location"] for p in paras], ["body", "table", "footnote"])
+            self.assertEqual(paras[1]["target_id"], "table:1:r1:c1:p1")
+            self.assertEqual(paras[2]["target_id"], "footnote:1:p1")
+
+            patches = [
+                {"target_id": "table:1:r1:c1:p1", "text": "Updated table cell note."},
+                {"target_id": "footnote:1:p1", "text": "Updated footnote text."},
+            ]
+            summary = docx_patch.apply_patches(in_docx, patches, out_docx, track_changes=True, author="DeAI")
+            self.assertEqual(summary["applied_targets"], ["table:1:r1:c1:p1", "footnote:1:p1"])
+
+            with zipfile.ZipFile(out_docx, "r") as zf:
+                self.assertEqual(zf.read("customXml/keep.xml"), extra_bytes)
+                out_doc = zf.read("word/document.xml").decode("utf-8")
+                out_fn = zf.read("word/footnotes.xml").decode("utf-8")
+                self.assertIn("Updated table cell note.", out_doc)
+                self.assertIn("w:del", out_doc)
+                self.assertIn("Updated footnote text.", out_fn)
+                self.assertIn("w:ins", out_fn)
+
+    def test_multifile_latex_project_and_directory_batch_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sec = root / "sections"
+            sec.mkdir()
+            (sec / "intro.tex").write_text(
+                "In this paper we delve into intricate pipelines.\n\\input{sections/method}\n",
+                encoding="utf-8",
+            )
+            # Intentional cycle back to main.tex to test cycle guard
+            (sec / "method.tex").write_text(
+                "Each sensor sample is collected over I2C.\n\\input{main}\n",
+                encoding="utf-8",
+            )
+            main_tex = root / "main.tex"
+            main_tex.write_text(
+                "\\documentclass{article}\n\\begin{document}\n"
+                "% \\input{sections/ignored}\n"
+                "\\input{sections/intro}\n"
+                "\\end{document}\n",
+                encoding="utf-8",
+            )
+            (root / "clean.md").write_text(
+                "Fixed timers struggle during peak load, so our scheduler adjusts polling intervals dynamically.",
+                encoding="utf-8",
+            )
+
+            combined, included = scan_ai.resolve_latex_project(main_tex)
+            self.assertIn("intricate pipelines", combined)
+            self.assertIn("sensor sample", combined)
+            self.assertIn("sections/intro.tex", included)
+            self.assertIn("sections/method.tex", included)
+
+            batch = scan_ai.scan_directory(root, mode="academic")
+            self.assertEqual(batch["summary"]["total_files"], 4)
+            self.assertGreaterEqual(batch["summary"]["total_high_issues"], 1)
+
+    def test_ppl_multi_model_ensemble_curvature(self) -> None:
+        run_a = [
+            {"paragraph": 1, "sentence_index": 1, "text": "Test.", "score": 9.0, "metric": "ppl", "tier": "hot", "curvature": 2.4, "top10_ratio": 0.9},
+        ]
+        run_b = [
+            {"paragraph": 1, "sentence_index": 1, "text": "Test.", "score": 25.0, "metric": "ppl", "tier": "warm", "curvature": 1.2, "top10_ratio": 0.7},
+        ]
+        merged = ppl_heatmap.ensemble_sentence_rows([("gpt2", run_a), ("qwen", run_b)], lang="en")
+        self.assertEqual(len(merged), 1)
+        # Geometric mean of 9 and 25 is exactly 15.0
+        self.assertAlmostEqual(merged[0]["score"], 15.0, places=2)
+        self.assertEqual(merged[0]["tier"], "hot")
+        # Arithmetic mean of 2.4 and 1.2 is 1.8 ('warm')
+        self.assertAlmostEqual(merged[0]["curvature"], 1.8, places=3)
+        self.assertEqual(merged[0]["curvature_tier"], "warm")
+        self.assertAlmostEqual(merged[0]["top10_ratio"], 0.8, places=3)
+        self.assertIn("gpt2", merged[0]["per_model"])
+        self.assertIn("qwen", merged[0]["per_model"])
 
 
 if __name__ == "__main__":

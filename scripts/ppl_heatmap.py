@@ -97,6 +97,67 @@ def classify_curvature_tier(curvature: float) -> str:
     return "safe"
 
 
+def ensemble_sentence_rows(
+    model_runs: list[tuple[str, list[dict[str, Any]]]],
+    lang: str = "en",
+) -> list[dict[str, Any]]:
+    """
+    Aggregate per-sentence scores & Fast-DetectGPT curvature across multiple models
+    to reduce single-model overfitting:
+      - Neural PPL scores: geometric mean exp(mean(log(max(s, 1e-6))))
+      - Proxy scores: arithmetic mean
+      - Curvature & GLTR Top-10 ratio: arithmetic mean
+    """
+    if not model_runs:
+        return []
+    if len(model_runs) == 1:
+        return model_runs[0][1]
+
+    min_len = min(len(rows) for _, rows in model_runs)
+    merged: list[dict[str, Any]] = []
+    for idx in range(min_len):
+        base = dict(model_runs[0][1][idx])
+        is_proxy = base.get("metric") == "proxy_predictability"
+        scores: list[float] = []
+        curvs: list[float] = []
+        top10s: list[float] = []
+        per_model: dict[str, dict[str, Any]] = {}
+
+        for model_name, rows in model_runs:
+            row = rows[idx]
+            sc = float(row["score"])
+            scores.append(sc)
+            entry_info: dict[str, Any] = {"score": sc}
+            if row.get("curvature") is not None:
+                cv_val = float(row["curvature"])
+                curvs.append(cv_val)
+                entry_info["curvature"] = cv_val
+            if row.get("top10_ratio") is not None:
+                top10s.append(float(row["top10_ratio"]))
+                entry_info["top10_ratio"] = float(row["top10_ratio"])
+            per_model[model_name] = entry_info
+
+        if is_proxy:
+            agg_score = round(sum(scores) / len(scores), 2)
+        else:
+            agg_score = round(
+                math.exp(sum(math.log(max(s, 1e-6)) for s in scores) / len(scores)), 2
+            )
+
+        base["score"] = agg_score
+        base["tier"] = classify_ppl_tier(agg_score, lang, is_proxy=is_proxy)
+        if curvs:
+            avg_curv = round(sum(curvs) / len(curvs), 3)
+            base["curvature"] = avg_curv
+            base["curvature_tier"] = classify_curvature_tier(avg_curv)
+        if top10s:
+            base["top10_ratio"] = round(sum(top10s) / len(top10s), 3)
+        base["per_model"] = per_model
+        merged.append(base)
+
+    return merged
+
+
 def summarize_curve(sentence_rows: list[dict[str, Any]], top_k: int = 5) -> dict[str, Any]:
     """Summarize document-level score distribution and rank the lowest-score hotspots."""
     scores = [float(r["score"]) for r in sentence_rows if r.get("score") is not None]
@@ -528,6 +589,7 @@ def analyze_heatmap(
     prose: str,
     backend: str = "auto",
     model: str | None = None,
+    models: list[str] | None = None,
     base_url: str | None = None,
     api_key: str | None = None,
     mode: str = "auto",
@@ -537,6 +599,14 @@ def analyze_heatmap(
     detected_lang = scan_ai.detect_language(prose) if lang == "auto" else lang
     resolved_mode = scan_ai.infer_mode(prose, mode)
     entries = _extract_sentences_with_meta(prose, detected_lang)
+
+    model_list: list[str] = []
+    if models:
+        model_list = [m.strip() for m in models if m.strip()]
+    elif model and "," in model:
+        model_list = [m.strip() for m in model.split(",") if m.strip()]
+    elif model:
+        model_list = [model.strip()]
 
     chosen = backend
     if chosen == "auto":
@@ -552,17 +622,50 @@ def analyze_heatmap(
         rows, meta = _run_stats_proxy_backend(entries, prose, detected_lang, resolved_mode)
     elif chosen == "hf":
         default_model = "Qwen/Qwen2.5-0.5B" if detected_lang == "zh" else "gpt2"
-        rows, meta = _run_hf_backend(entries, detected_lang, model or default_model)
+        targets = model_list or [default_model]
+        if len(targets) > 1:
+            runs = []
+            last_meta: dict[str, Any] = {}
+            for m_name in targets:
+                m_rows, last_meta = _run_hf_backend(entries, detected_lang, m_name)
+                runs.append((m_name, m_rows))
+            rows = ensemble_sentence_rows(runs, lang=detected_lang)
+            meta = {
+                **last_meta,
+                "backend": "hf-ensemble",
+                "model": ", ".join(targets),
+                "ensemble_models": targets,
+            }
+        else:
+            rows, meta = _run_hf_backend(entries, detected_lang, targets[0])
     elif chosen == "openai":
         endpoint = base_url or "http://localhost:8080/v1"
         resolved_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
-        rows, meta = _run_openai_compat_backend(
-            entries, prose, detected_lang, endpoint, model or "default", resolved_key, "openai"
-        )
+        targets = model_list or ["default"]
+        if len(targets) > 1:
+            runs = []
+            last_meta = {}
+            for m_name in targets:
+                m_rows, last_meta = _run_openai_compat_backend(
+                    entries, prose, detected_lang, endpoint, m_name, resolved_key, "openai"
+                )
+                runs.append((m_name, m_rows))
+            rows = ensemble_sentence_rows(runs, lang=detected_lang)
+            meta = {
+                **last_meta,
+                "backend": "openai-ensemble",
+                "model": ", ".join(targets),
+                "ensemble_models": targets,
+            }
+        else:
+            rows, meta = _run_openai_compat_backend(
+                entries, prose, detected_lang, endpoint, targets[0], resolved_key, "openai"
+            )
     elif chosen == "ollama":
         endpoint = base_url or "http://localhost:11434"
+        target_model = model_list[0] if model_list else "qwen2.5:0.5b"
         rows, meta = _run_openai_compat_backend(
-            entries, prose, detected_lang, endpoint, model or "qwen2.5:0.5b", api_key, "ollama"
+            entries, prose, detected_lang, endpoint, target_model, api_key, "ollama"
         )
     else:
         raise ValueError(f"Unsupported backend: {backend}")
@@ -726,7 +829,8 @@ def main() -> int:
         default="auto",
         help="Scoring backend (default: auto -> hf if installed, else zero-dep stats proxy)",
     )
-    parser.add_argument("--model", help="Model name for hf/openai/ollama backend")
+    parser.add_argument("--model", help="Model name (or comma-separated ensemble) for hf/openai/ollama backend")
+    parser.add_argument("--models", help="Comma-separated model list for multi-model ensemble curvature (e.g., gpt2,Qwen/Qwen2.5-0.5B)")
     parser.add_argument("--base-url", help="Endpoint URL for openai or ollama backend")
     parser.add_argument("--api-key", help="API key for openai backend (or set OPENAI_API_KEY)")
     parser.add_argument(
@@ -762,10 +866,16 @@ def main() -> int:
         return 2
 
     try:
+        parsed_models = (
+            [m.strip() for m in args.models.split(",") if m.strip()]
+            if args.models
+            else None
+        )
         report = analyze_heatmap(
             prose=prose_text,
             backend=args.backend,
             model=args.model,
+            models=parsed_models,
             base_url=args.base_url,
             api_key=args.api_key,
             mode=args.mode,

@@ -3,13 +3,19 @@
 **简体中文** | [English](./README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.0-informational.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.0-informational.svg)](./CHANGELOG.md)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-success.svg)](./scripts/scan_ai.py)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-purple.svg)](./SKILL.md)
 
 **DeAI** 是一个面向 AI 编程与写作智能体（Claude Code、Codex、Antigravity、Cursor、Windsurf、Gemini CLI 等）的开源 **降 AIGC 检测率 & 去 AI 味** Skill。
 
-它融合了主流 AIGC 检测器（知网 3.0、维普、万方、Turnitin、GPTZero）的统计与句法指纹研究，以及 Wikipedia *Signs of AI writing* 与 PubMed/arXiv 超额词汇实证成果，配备**零第三方依赖的双核 Python 诊断与保真验收工具链**——在打散 AI 模板骨架的同时，**100% 锁死事实数据、文献引用、代码块与目标文体语域**。
+它融合了主流 AIGC 检测器（知网 3.0、维普、万方、Turnitin、GPTZero）的统计与句法指纹研究，以及 Wikipedia *Signs of AI writing* 与 PubMed/arXiv 超额词汇实证成果，配备**零第三方依赖的双语诊断、曲率寻优、个人文风指纹、术语锁定、Word 修订模式回填与并排 Diff 工具链**——在打散 AI 模板骨架的同时，**100% 锁死事实数据、文献引用、术语缩写、代码块与目标文体语域**。
+
+## 可视化效果预览
+
+| 逐句热点热力图（`ppl_heatmap.py --html`） | 并排 Diff 与多重门禁报告（`verify_rewrite.py --html`） |
+| :---: | :---: |
+| ![Sentence Predictability Heatmap](./assets/ppl-heatmap-preview.png) | ![Side-by-Side Verification Diff](./assets/verify-diff-preview.png) |
 
 ---
 
@@ -139,12 +145,12 @@ pi install git:github.com/pingwenchao/deai
 
 ### 1. 诊断扫描器：`scripts/scan_ai.py`
 
-支持中文与英文自动识别、Markdown / **LaTeX (`.tex`)** AST 剥离、`.docx` 免依赖直读、段落级风险分级（High / Medium / Low）、**滑动窗口局部热点定位（英文 250 词 / 中文 400 字，50% 重叠步长）**、**中文隐式统计指纹（分句节奏方差、句首同构、骨架词密度）**、**英文功能词占比与防超压缩检测、LLM 压缩抽象动词 / 句尾 `-ing` 分词尾巴 / 语态单调性诊断**，以及**过度口语化/电报体反向报警**：
+支持中文与英文自动识别、Markdown / **多文件 LaTeX 项目（`\input`/`\include` 自动展开）** AST 剥离、`.docx`（**正文 + 表格 + 脚注**）免依赖直读与**目录级批量扫描**、滑动窗口局部热点定位（英文 250 词 / 中文 400 字）、**中文隐式统计指纹**、**英文功能词占比与防超压缩检测**，以及**过度口语化/电报体反向报警**：
 
 ```bash
-# 扫描 Markdown / LaTeX / TXT / DOCX 文件
-python scripts/scan_ai.py paper.docx --mode academic
-python scripts/scan_ai.py manuscript.tex --mode academic
+# 扫描单个文件（.txt / .md / .tex / .docx）或整个论文目录
+python scripts/scan_ai.py main.tex --mode academic
+python scripts/scan_ai.py ./paper_sections/ --mode academic
 
 # 扫描单段字符串并输出 JSON
 python scripts/scan_ai.py --text "近年来，随着技术的飞速发展..." --mode academic --json
@@ -152,37 +158,50 @@ python scripts/scan_ai.py --text "近年来，随着技术的飞速发展..." --
 
 ### 2. 改写双盲验收器：`scripts/verify_rewrite.py`
 
-对比 `原稿` 与 `改写稿`，自动审计：**数字与百分比是否 100% 守恒（防漏数据 & 防编造数据）**、**文献引用 `[12]` / `(Zhang et al., 2024)` / `\cite{...}` 是否完整**、**Markdown / LaTeX AST（代码/公式/URL/`\label`/`\ref`/章节命令）是否零破坏**、**确定度与否定/边界语义门禁（拦截断言升级、非稻草人否定丢失、数值边界 `<=`/`>=`/`±`/`至少`/`不超过` 丢失）**、**英文防过度压缩红线拦截**、**真实结构修改率**与**独立并排 HTML Diff 报告（`--html`）**：
+对比 `原稿` 与 `改写稿`，自动审计：**数字与百分比 100% 守恒**、**文献引用完整性**、**Markdown / LaTeX AST 保护**、**确定度与否定/边界语义门禁**、**自动领域术语/缩写锁（+ `--terms` 白名单）**、**可选作者文风指纹对齐（`--voice-profile`）**与**独立并排 HTML Diff 报告（`--html`）**：
 
 ```bash
-python scripts/verify_rewrite.py original.md rewritten.md --mode academic --html diff.html
+python scripts/verify_rewrite.py original.md rewritten.md --mode academic --terms "FreeRTOS,WoT" --voice-profile voice_profile.json --html diff.html
 ```
 
-### 3. 逐句困惑度 / 热点定位插件：`scripts/ppl_heatmap.py`
+### 3. 逐句困惑度 / 多模型集成曲率插件：`scripts/ppl_heatmap.py`
 
-零顶层依赖，把文章拆成逐句热度图，优先锁定最可预测（最易被 Turnitin/GPTZero 标蓝）的高危句动刀；在 `hf` 后端同步输出 **Fast-DetectGPT 条件概率曲率（Bao et al., ICLR 2024）**：
+零顶层依赖，把文章拆成逐句热度图；`hf` 后端同步计算 **Fast-DetectGPT 条件概率曲率**，并支持 **`--models` 多模型交叉集成**（抗单模型过拟合）：
 
 ```bash
 # 零依赖开箱即用（自动检测 torch+transformers；未安装时使用压缩增益+3-gram 代理指标，绝不冒充神经 PPL）
 python scripts/ppl_heatmap.py paper.docx --mode academic --html heatmap.html
 
-# 连接本地 HuggingFace 模型（计算真实 token 级 PPL + GLTR Top-10 比例 + Fast-DetectGPT 曲率，中文推荐 Qwen/Qwen2.5-0.5B）
-python scripts/ppl_heatmap.py paper.md --backend hf --model Qwen/Qwen2.5-0.5B --html heatmap.html
-
-# 连接 llama.cpp / vLLM / LM Studio 等 OpenAI 兼容端点（echo+logprobs）
-python scripts/ppl_heatmap.py paper.md --backend openai --base-url http://localhost:8080/v1 --model <model>
+# 多模型集成曲率（PPL 几何平均 + 曲率算术平均）
+python scripts/ppl_heatmap.py paper.md --backend hf --models gpt2,Qwen/Qwen2.5-0.5B --html heatmap.html
 ```
 
-### 4. 无损 `.docx` Word 修订模式回填器：`scripts/docx_patch.py`（配合 `--hitl` 交互工作流）
-
-零依赖操作 OOXML，除 `word/document.xml` 外其余 ZIP 成员字节级原样保留；默认跳过含公式/插图段落，保留段落样式 `<w:pPr>` 与首 run 格式 `<w:rPr>`，直接生成 **Word 原生修订模式（`<w:del>/<w:ins>`）** 供作者逐条审阅接受或拒绝：
+### 4. 个人文风指纹与 Best-of-N 曲率精修：`scripts/extract_voice.py` & `scripts/refine_hotspots.py`
 
 ```bash
-# 提取段落编号与可编辑状态
-python scripts/docx_patch.py extract manuscript.docx -o paras.json
+# 从本人 1-2 篇真实旧作提取量化风格画像（sentence CV、FWR、分句节奏、连接词偏好）
+python scripts/extract_voice.py my_old_paper.docx -o voice_profile.json
 
-# 生成带 Word 修订标记的稿件并自动触发 verify_rewrite 保真复核
+# 对 HOT/HIGH 段落执行 Best-of-N 候选排优（自动淘汰幻觉/超压缩/丢术语候选）
+python scripts/refine_hotspots.py rank original.md candidates.json --mode academic --voice-profile voice_profile.json
+
+# 自动调用兼容 OpenAI 的 /v1/chat/completions 对高危段生成 N 候选并择优回填
+python scripts/refine_hotspots.py auto draft.md -o refined.md --llm-url http://localhost:11434/v1 --llm-model qwen2.5:7b --n 3 --mode academic
+```
+
+### 5. 无损 `.docx` Word 修订模式回填器：`scripts/docx_patch.py`（正文 + 表格 + 脚注）
+
+零依赖操作 OOXML，除被修改的 XML 外其余 ZIP 成员字节级原样保留；支持 `body:pN`、`table:T:rR:cC:pP`、`footnote:ID:pP` 与顺序编号寻址，生成 **Word 原生修订模式（`<w:del>/<w:ins>`）**：
+
+```bash
+python scripts/docx_patch.py extract manuscript.docx -o paras.json
 python scripts/docx_patch.py apply manuscript.docx patches.json -o manuscript_deai.docx --track-changes --verify --mode academic
+```
+
+### 6. 一键打包发行 ZIP：`scripts/build_release_zip.py`
+
+```bash
+python scripts/build_release_zip.py
 ```
 
 ---
@@ -226,12 +245,18 @@ deai/
 │   ├── academic-sections.md          # 论文全章节（摘要/引言/综述/方法/实验/结论/答辩稿）破局指南
 │   └── detector-principles.md        # 知网 3.0 / 维普 / Turnitin / GPTZero / 水印原理护栏
 ├── scripts/                          # 零顶层依赖 Python 工具链
-│   ├── scan_ai.py                    # 双语 AST 感知（.md/.tex/.docx）扫描器（含滑窗与中文隐式统计）
-│   ├── verify_rewrite.py             # 保真/确定度/否定边界门禁、LaTeX AST 校验与 HTML 并排 Diff
-│   ├── ppl_heatmap.py                # 逐句困惑度/Fast-DetectGPT 曲率热点插件（hf/openai/ollama/stats + HTML）
-│   ├── docx_patch.py                 # 零依赖无损 .docx Word 修订模式（<w:ins>/<w:del>）回填器
+│   ├── scan_ai.py                    # 双语 AST 感知（.md/多文件.tex/.docx表注/目录批扫）扫描器
+│   ├── verify_rewrite.py             # 保真/确定度/术语锁/文风对齐门禁与 HTML 并排 Diff
+│   ├── ppl_heatmap.py                # 逐句困惑度/多模型集成 Fast-DetectGPT 曲率热力图插件
+│   ├── extract_voice.py              # 个人文风指纹提取器与对齐评分（voice_profile.json）
+│   ├── refine_hotspots.py            # 曲率驱动 Best-of-N 局部热点自动精修与排优器
+│   ├── docx_patch.py                 # 零依赖无损 .docx（正文/表格/脚注）Word 修订回填器
+│   ├── build_release_zip.py          # 一键打包可导入 Claude/Antigravity 的发行 ZIP
 │   ├── run_benchmark.py              # 10 例中英双语可复现 Benchmark 自动化跑分与 CI 门禁
 │   └── validate_package.py           # 跨平台插件清单与文档链接完整性校验脚本
+├── assets/                           # README 真实可视化预览截图
+│   ├── ppl-heatmap-preview.png       # 逐句热点热力图实拍截图
+│   └── verify-diff-preview.png       # 并排 Diff 与多重门禁实拍截图
 ├── evals/
 │   ├── benchmark.md                  # 双向评测规则说明（SF 该改 / SNF 防误杀）
 │   ├── BENCHMARK_REPORT.md           # 公开评测报告、脱敏 Turnitin 复盘与社区提交规范

@@ -31,6 +31,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import extract_voice  # noqa: E402
 import scan_ai  # noqa: E402
 
 
@@ -465,6 +466,109 @@ def audit_epistemic_and_polarity(
     }
 
 
+# ─── Domain Terminology & Acronym Lock ──────────────────────────────────────
+
+_ACRONYM_STOPWORDS = {
+    "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII",
+    "US", "UK", "EU", "CN", "AI", "ML", "OK", "ID", "IN", "ON", "OF", "TO",
+    "AS", "IS", "OR", "IF", "AN", "BY", "AT", "NO", "SO", "AM", "PM", "VS",
+    "ET", "AL", "FIG", "EQ", "TAB", "APP", "REF", "SEC", "PDF", "CSV", "TXT",
+    "HTML", "HTTP", "JSON", "YAML", "CODE", "MATH", "LOW", "HIGH", "PASS", "FAIL",
+    "SF", "SNF", "CV", "HZ", "KB", "MB", "GB", "MS", "NS",
+}
+
+_PAREN_DEF_RE = re.compile(
+    r"[（(](?:[^()（）]{0,40}[,，]\s*)?([A-Z][A-Za-z0-9-]{1,15})[）)]"
+)
+_ACRONYM_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Z]{2,}(?:-[A-Z0-9]+)*(?![A-Za-z0-9-])")
+_ALNUM_ID_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z]{2,}\d+[A-Za-z0-9-]*(?![A-Za-z0-9-])")
+_CAMEL_TERM_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Z][a-z]+[A-Z][A-Za-z0-9]*(?![A-Za-z0-9-])")
+
+
+def _clean_for_terms(raw_text: str, is_markdown: bool, is_latex: bool) -> str:
+    text = raw_text
+    if is_latex:
+        text = scan_ai.strip_latex_to_prose(text)
+    elif is_markdown:
+        text = scan_ai.strip_markdown_to_prose(text)
+    else:
+        text = re.sub(
+            r"^(?:```|~~~)[^\n]*\n.*?^(?:```|~~~)[ \t]*$",
+            "",
+            text,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        text = re.sub(r"(?<!`)`[^`\n]+`(?!`)", "", text)
+    return text
+
+
+def extract_domain_terms(
+    raw_text: str,
+    is_markdown: bool = False,
+    is_latex: bool = False,
+) -> set[str]:
+    """
+    Auto-lock technical acronyms, parenthetically defined abbreviations, and recurring
+    alphanumeric/CamelCase identifiers so rewrites never silently swap domain terminology.
+    """
+    cleaned = _clean_for_terms(raw_text, is_markdown, is_latex)
+    locked: set[str] = set()
+
+    # 1. Parenthetically defined acronyms (locked even on a single occurrence)
+    for m in _PAREN_DEF_RE.finditer(cleaned):
+        tok = m.group(1)
+        if tok.upper() not in _ACRONYM_STOPWORDS and any(ch.isupper() for ch in tok):
+            if re.match(r"^[A-Z]{2,}|[A-Z][a-z]+[A-Z]|[A-Z]+-\d+", tok):
+                locked.add(tok)
+
+    # 2. Recurring acronyms, alphanumeric model/hardware IDs, and CamelCase names (>= 2 occurrences)
+    counts: Counter[str] = Counter()
+    for pat in (_ACRONYM_TOKEN_RE, _ALNUM_ID_RE, _CAMEL_TERM_RE):
+        for m in pat.finditer(cleaned):
+            tok = m.group(0)
+            if tok.upper() in _ACRONYM_STOPWORDS:
+                continue
+            if re.match(r"^p\d+$", tok, re.IGNORECASE):
+                continue
+            counts[tok] += 1
+
+    for tok, cnt in counts.items():
+        if cnt >= 2:
+            locked.add(tok)
+
+    return locked
+
+
+def audit_terminology(
+    orig_raw: str,
+    rew_raw: str,
+    is_markdown: bool = False,
+    is_latex: bool = False,
+    locked_terms: list[str] | None = None,
+) -> dict[str, Any]:
+    """Check that auto-locked domain acronyms/terms and explicit white-listed terms survive rewriting."""
+    auto_terms = sorted(extract_domain_terms(orig_raw, is_markdown, is_latex))
+    explicit_terms = sorted({t.strip() for t in (locked_terms or []) if t and t.strip()})
+    all_terms = sorted(set(auto_terms) | set(explicit_terms))
+
+    dropped: list[str] = []
+    for term in all_terms:
+        if any("\u4e00" <= ch <= "\u9fff" for ch in term):
+            if term not in rew_raw:
+                dropped.append(term)
+        else:
+            pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])")
+            if not pat.search(rew_raw):
+                dropped.append(term)
+
+    return {
+        "passed": len(dropped) == 0,
+        "auto_locked_terms": auto_terms,
+        "explicit_locked_terms": explicit_terms,
+        "dropped_terms": dropped,
+    }
+
+
 # ─── Full Verification Runner ───────────────────────────────────────────────
 
 def verify_pair(
@@ -477,6 +581,8 @@ def verify_pair(
     mode: str = "auto",
     lang: str = "auto",
     allow_heading_edits: bool = False,
+    locked_terms: list[str] | None = None,
+    voice_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     resolved_lang = scan_ai.detect_language(orig_prose or orig_raw) if lang == "auto" else lang
     resolved_mode = scan_ai.infer_mode(orig_raw, mode)
@@ -528,6 +634,20 @@ def verify_pair(
     # 5. Epistemic certainty, negation & numeric bound audit
     epistemic_audit = audit_epistemic_and_polarity(orig_prose, rew_prose, resolved_lang)
 
+    # 6. Domain terminology & acronym lock audit
+    terminology_audit = audit_terminology(
+        orig_raw,
+        rew_raw,
+        is_markdown=is_markdown,
+        is_latex=is_latex,
+        locked_terms=locked_terms,
+    )
+
+    # 7. Optional author voice profile alignment check
+    voice_alignment: dict[str, Any] | None = None
+    if voice_profile is not None:
+        voice_alignment = extract_voice.check_voice_alignment(rew_prose, voice_profile)
+
     mod_metrics = compute_modification_metrics(orig_prose, rew_prose, resolved_lang)
     over_reduction_warnings = list(after_scan["over_reduction_warnings"])
     over_red_cnt = after_scan["summary"]["over_reduction_issues"]
@@ -555,7 +675,12 @@ def verify_pair(
             )
             over_red_cnt += 1
 
-    passed_all = spans_passed and epistemic_audit["passed"] and (over_red_cnt == 0)
+    passed_all = (
+        spans_passed
+        and epistemic_audit["passed"]
+        and terminology_audit["passed"]
+        and (over_red_cnt == 0)
+    )
 
     ai_risk_comparison: dict[str, Any] = {
         "overall_risk": {
@@ -582,7 +707,7 @@ def verify_pair(
             "after": after_scan["metrics"].get("en_style_signals", {}).get("function_word_ratio"),
         }
 
-    return {
+    result_payload: dict[str, Any] = {
         "verdict": "PASSED" if passed_all else "FAILED_GUARDRAILS",
         "passed": passed_all,
         "language": resolved_lang,
@@ -597,6 +722,7 @@ def verify_pair(
             "latex_ast_preserved": latex_ast_checks,
         },
         "epistemic_audit": epistemic_audit,
+        "terminology_audit": terminology_audit,
         "modification_metrics": mod_metrics,
         "ai_risk_comparison": ai_risk_comparison,
         "remaining_high_tells": [
@@ -604,6 +730,9 @@ def verify_pair(
         ],
         "over_reduction_warnings": over_reduction_warnings,
     }
+    if voice_alignment is not None:
+        result_payload["voice_alignment"] = voice_alignment
+    return result_payload
 
 
 def _highlight_inline_diff(before_text: str, after_text: str) -> tuple[str, str]:
@@ -648,7 +777,15 @@ def render_html_diff(orig_raw: str, rew_raw: str, report: dict[str, Any]) -> str
     mm = report["modification_metrics"]
     rc = report["ai_risk_comparison"]
     ep = report.get("epistemic_audit", {"passed": True, "issues": []})
+    ta = report.get("terminology_audit", {"passed": True, "dropped_terms": []})
+    va = report.get("voice_alignment")
     verdict_cls = "pass" if report["passed"] else "fail"
+    voice_card = (
+        f'<div class="card"><div class="k">Voice Alignment</div><div class="v">{va["alignment_score"]}/100</div></div>'
+        if va is not None
+        else ""
+    )
+    term_card = f'<div class="card"><div class="k">Term Lock</div><div class="v">{"PASS" if ta.get("passed") else "FAIL"}</div></div>'
     issue_items = "".join(
         f'<li><strong>{html_lib.escape(it["rule_id"])}</strong>: {html_lib.escape(it["description"])}</li>'
         for it in ep.get("issues", [])
@@ -692,6 +829,8 @@ def render_html_diff(orig_raw: str, rew_raw: str, report: dict[str, Any]) -> str
     <div class="card"><div class="k">Length Delta</div><div class="v">{mm['length_change_pct']:+.1f}%</div></div>
     <div class="card"><div class="k">Risk</div><div class="v">{rc['overall_risk']['before'].upper()} &rarr; {rc['overall_risk']['after'].upper()}</div></div>
     <div class="card"><div class="k">Epistemic Gate</div><div class="v">{'PASS' if ep.get('passed') else 'FAIL'}</div></div>
+    {term_card}
+    {voice_card}
   </div>
   {ep_block}
   <table>
@@ -739,6 +878,29 @@ def format_verification(report: dict[str, Any]) -> str:
     )
     for e_issue in ep.get("issues", []):
         lines.append(f"    ! {e_issue['rule_id']}: {e_issue['description']}")
+
+    ta = report.get("terminology_audit")
+    if ta is not None:
+        lines.extend(
+            [
+                "",
+                "[1c] Domain Terminology & Acronym Lock:",
+                f"    Status                 : {'PASS' if ta['passed'] else 'FAIL'}",
+                f"    Locked Terms Count     : {len(set(ta['auto_locked_terms']) | set(ta['explicit_locked_terms']))}",
+                f"    Dropped Terms          : {ta['dropped_terms'] or 'None'}",
+            ]
+        )
+
+    va = report.get("voice_alignment")
+    if va is not None:
+        lines.extend(
+            [
+                "",
+                "[1d] Author Voice Alignment:",
+                f"    Alignment Score        : {va['alignment_score']}/100 ({'ALIGNED' if va['aligned'] else 'DRIFTED'})",
+                f"    Deviations             : {va['deviations'] or 'None'}",
+            ]
+        )
 
     lines.extend(
         [
@@ -802,6 +964,9 @@ def main() -> int:
         action="store_true",
         help="Allow Markdown/LaTeX headings to differ when user explicitly asked to rename headings",
     )
+    parser.add_argument("--terms", help="Comma-separated explicit domain terms to lock (e.g., 'FreeRTOS,多尺度融合')")
+    parser.add_argument("--terms-file", help="Path to newline-separated domain terminology whitelist file")
+    parser.add_argument("--voice-profile", help="Path to voice_profile.json from extract_voice.py")
     parser.add_argument("--html", dest="html_out", help="Write standalone side-by-side HTML diff report to path")
     parser.add_argument("--json", action="store_true", help="Output JSON verification report")
     args = parser.parse_args()
@@ -812,6 +977,18 @@ def main() -> int:
     except Exception as exc:
         print(f"Error reading files: {exc}", file=sys.stderr)
         return 2
+
+    locked_terms: list[str] = []
+    if args.terms:
+        locked_terms.extend(t.strip() for t in args.terms.split(",") if t.strip())
+    if args.terms_file:
+        tf = Path(args.terms_file)
+        if tf.exists():
+            locked_terms.extend(ln.strip() for ln in tf.read_text(encoding="utf-8").splitlines() if ln.strip())
+
+    voice_profile = None
+    if args.voice_profile:
+        voice_profile = json.loads(Path(args.voice_profile).read_text(encoding="utf-8"))
 
     is_md = orig_ext in {".md", ".markdown", ".mdx"} or rew_ext in {".md", ".markdown", ".mdx"}
     is_tex = orig_ext == ".tex" or rew_ext == ".tex"
@@ -825,6 +1002,8 @@ def main() -> int:
         mode=args.mode,
         lang=args.lang,
         allow_heading_edits=args.allow_heading_edits,
+        locked_terms=locked_terms or None,
+        voice_profile=voice_profile,
     )
 
     if args.html_out:

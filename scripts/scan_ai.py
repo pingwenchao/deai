@@ -282,24 +282,54 @@ EN_COMPRESSION_VERB_RE = _compile_word_list(EN_LLM_COMPRESSION_VERBS)
 
 # ─── File Readers & Markdown AST Prose Extractor ────────────────────────────
 
-def read_docx_text(path: Path) -> str:
-    """Extract paragraph text from a .docx archive using stdlib zipfile + ElementTree."""
+def read_docx_text(
+    path: Path,
+    include_tables: bool = True,
+    include_footnotes: bool = True,
+) -> str:
+    """Extract paragraph text (body, optional tables, optional footnotes) from a .docx archive."""
     try:
         with zipfile.ZipFile(path, "r") as zf:
             if "word/document.xml" not in zf.namelist():
                 raise ValueError(f"Invalid .docx file (missing word/document.xml): {path}")
             xml_bytes = zf.read("word/document.xml")
+            fn_bytes = (
+                zf.read("word/footnotes.xml")
+                if include_footnotes and "word/footnotes.xml" in zf.namelist()
+                else None
+            )
     except zipfile.BadZipFile as exc:
         raise ValueError(f"Corrupted or invalid .docx archive: {path}") from exc
 
     root = ET.fromstring(xml_bytes)
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    w_ns = f"{{{ns['w']}}}"
     paragraphs: list[str] = []
-    for p_elem in root.findall(".//w:body/w:p", ns):
-        texts = [t.text for t in p_elem.findall(".//w:t", ns) if t.text]
-        joined = "".join(texts).strip()
-        if joined:
-            paragraphs.append(joined)
+
+    body = root.find(f"{w_ns}body")
+    if body is not None:
+        for child in list(body):
+            if child.tag == f"{w_ns}p":
+                joined = "".join(t.text for t in child.findall(f".//{w_ns}t") if t.text).strip()
+                if joined:
+                    paragraphs.append(joined)
+            elif include_tables and child.tag == f"{w_ns}tbl":
+                for p_elem in child.findall(f".//{w_ns}tc/{w_ns}p"):
+                    joined = "".join(t.text for t in p_elem.findall(f".//{w_ns}t") if t.text).strip()
+                    if joined:
+                        paragraphs.append(joined)
+
+    if fn_bytes is not None:
+        fn_root = ET.fromstring(fn_bytes)
+        for fn_elem in fn_root.findall(f"{w_ns}footnote"):
+            fn_type = fn_elem.attrib.get(f"{w_ns}type", "")
+            if fn_type in {"separator", "continuationSeparator"}:
+                continue
+            for p_elem in fn_elem.findall(f"{w_ns}p"):
+                joined = "".join(t.text for t in p_elem.findall(f".//{w_ns}t") if t.text).strip()
+                if joined:
+                    paragraphs.append(joined)
+
     return "\n\n".join(paragraphs)
 
 
@@ -387,7 +417,77 @@ def strip_latex_to_prose(raw_tex: str) -> str:
     return text.strip()
 
 
-def load_document(filepath: str) -> tuple[str, str, str]:
+_LATEX_INPUT_RE = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+
+
+def resolve_latex_project(
+    entry_tex: Path,
+    _visited: set[Path] | None = None,
+    _root: Path | None = None,
+) -> tuple[str, list[str]]:
+    """
+    Recursively expand \\input{...} and \\include{...} directives in a multi-file LaTeX project.
+    Guards against cyclic includes and leaves missing targets untouched.
+    """
+    resolved = entry_tex.resolve()
+    visited = set() if _visited is None else _visited
+    root_dir = resolved.parent if _root is None else _root
+    if resolved in visited:
+        return "", []
+    visited.add(resolved)
+
+    raw_text = resolved.read_text(encoding="utf-8")
+    included_paths: list[str] = []
+    output_lines: list[str] = []
+
+    for line in raw_text.splitlines(keepends=True):
+        # Split off unescaped % comment so commented \input{...} is ignored
+        comment_match = re.search(r"(?<!\\)%", line)
+        code_part = line[: comment_match.start()] if comment_match else line
+        comment_part = line[comment_match.start() :] if comment_match else ""
+
+        if not _LATEX_INPUT_RE.search(code_part):
+            output_lines.append(line)
+            continue
+
+        def _replace_directive(match: re.Match[str]) -> str:
+            target = match.group(1).strip()
+            candidate = resolved.parent / target
+            if candidate.suffix.lower() != ".tex" and not candidate.exists():
+                candidate = candidate.with_suffix(".tex")
+            if not candidate.exists():
+                # Try resolving relative to project entry directory
+                alt = root_dir / target
+                if alt.suffix.lower() != ".tex" and not alt.exists():
+                    alt = alt.with_suffix(".tex")
+                if alt.exists():
+                    candidate = alt
+                else:
+                    return match.group(0)
+            sub_resolved = candidate.resolve()
+            if sub_resolved in visited:
+                return ""
+            try:
+                rel_label = str(sub_resolved.relative_to(root_dir)).replace("\\", "/")
+            except ValueError:
+                rel_label = str(sub_resolved).replace("\\", "/")
+            included_paths.append(rel_label)
+            sub_text, nested_includes = resolve_latex_project(
+                sub_resolved, _visited=visited, _root=root_dir
+            )
+            included_paths.extend(nested_includes)
+            return sub_text
+
+        expanded_code = _LATEX_INPUT_RE.sub(_replace_directive, code_part)
+        output_lines.append(expanded_code + comment_part)
+
+    return "".join(output_lines), included_paths
+
+
+def load_document(
+    filepath: str,
+    follow_includes: bool = True,
+) -> tuple[str, str, str]:
     """Return (raw_text, prose_text, ext)."""
     path = Path(filepath)
     if not path.exists():
@@ -396,6 +496,9 @@ def load_document(filepath: str) -> tuple[str, str, str]:
     if ext == ".docx":
         raw = read_docx_text(path)
         return raw, raw, ext
+    if ext == ".tex" and follow_includes:
+        raw, _ = resolve_latex_project(path)
+        return raw, strip_latex_to_prose(raw), ext
     raw = path.read_text(encoding="utf-8")
     if ext in {".md", ".markdown", ".mdx"}:
         return raw, strip_markdown_to_prose(raw), ext
@@ -1430,6 +1533,113 @@ def format_report(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_BATCH_EXTENSIONS = {".txt", ".md", ".markdown", ".mdx", ".tex", ".docx"}
+_BATCH_SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", "dist"}
+
+
+def scan_directory(
+    dir_path: Path,
+    mode: str = "auto",
+    lang: str = "auto",
+    recursive: bool = True,
+    follow_includes: bool = True,
+) -> dict[str, Any]:
+    """Batch-scan supported prose files under a directory and return aggregate metrics."""
+    if not dir_path.is_dir():
+        raise NotADirectoryError(f"Not a directory: {dir_path}")
+
+    candidates: list[Path] = []
+    if recursive:
+        for p in sorted(dir_path.rglob("*")):
+            if any(part in _BATCH_SKIP_DIRS for part in p.parts):
+                continue
+            if p.is_file() and p.suffix.lower() in _BATCH_EXTENSIONS:
+                candidates.append(p)
+    else:
+        for p in sorted(dir_path.iterdir()):
+            if p.is_file() and p.suffix.lower() in _BATCH_EXTENSIONS:
+                candidates.append(p)
+
+    file_entries: list[dict[str, Any]] = []
+    high_files = 0
+    med_files = 0
+    low_files = 0
+    total_high_issues = 0
+    total_over_red = 0
+
+    for fp in candidates:
+        rel = str(fp.relative_to(dir_path)).replace("\\", "/")
+        try:
+            raw, prose, ext = load_document(str(fp), follow_includes=follow_includes)
+            res = analyze_text(raw, prose_text=prose, mode=mode, lang=lang)
+            s = res["summary"]
+            risk = s["overall_risk"]
+            if risk == "high":
+                high_files += 1
+            elif risk == "medium":
+                med_files += 1
+            else:
+                low_files += 1
+            total_high_issues += s["high_issues"]
+            total_over_red += s["over_reduction_issues"]
+            file_entries.append(
+                {
+                    "path": rel,
+                    "ext": ext,
+                    "language": s["language"],
+                    "mode": s["mode"],
+                    "overall_risk": risk,
+                    "high_issues": s["high_issues"],
+                    "medium_issues": s["medium_issues"],
+                    "over_reduction_issues": s["over_reduction_issues"],
+                    "burstiness_cv": res["metrics"]["burstiness"]["cv"],
+                    "sentences": s["sentences"],
+                }
+            )
+        except Exception as exc:
+            file_entries.append({"path": rel, "error": str(exc)})
+
+    return {
+        "directory": str(dir_path),
+        "summary": {
+            "total_files": len(candidates),
+            "high_risk_files": high_files,
+            "medium_risk_files": med_files,
+            "low_risk_files": low_files,
+            "total_high_issues": total_high_issues,
+            "total_over_reduction_issues": total_over_red,
+        },
+        "files": file_entries,
+    }
+
+
+def format_directory_report(batch: dict[str, Any]) -> str:
+    s = batch["summary"]
+    lines = [
+        "=" * 72,
+        "  DeAI Batch Directory Scan Report",
+        "=" * 72,
+        f"Directory : {batch['directory']}",
+        f"Files     : {s['total_files']} total "
+        f"(HIGH={s['high_risk_files']}, MEDIUM={s['medium_risk_files']}, LOW={s['low_risk_files']})",
+        f"Totals    : High AI Tells={s['total_high_issues']} | Over-Reduction Alerts={s['total_over_reduction_issues']}",
+        "-" * 72,
+    ]
+    for entry in batch["files"]:
+        if "error" in entry:
+            lines.append(f"  [ERR ] {entry['path']} -> {entry['error']}")
+            continue
+        risk = entry["overall_risk"].upper()
+        lines.append(
+            f"  [{risk:6s}] {entry['path']:40s} "
+            f"({entry['language']}/{entry['mode']:9s}) "
+            f"hi={entry['high_issues']} med={entry['medium_issues']} "
+            f"over={entry['over_reduction_issues']} cv={entry['burstiness_cv']}"
+        )
+    lines.append("=" * 72)
+    return "\n".join(lines)
+
+
 def configure_stdio() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1442,8 +1652,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="DeAI bilingual AST-aware AIGC fingerprint & register scanner."
     )
-    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, .tex, or .docx file")
-    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, .tex, or .docx file")
+    parser.add_argument("positional_file", nargs="?", help="Path to .txt, .md, .tex, .docx file or directory")
+    parser.add_argument("--file", "-f", dest="opt_file", help="Path to .txt, .md, .tex, .docx file or directory")
     parser.add_argument("--text", "-t", help="Inline text string to scan")
     parser.add_argument(
         "--mode",
@@ -1457,6 +1667,11 @@ def main() -> int:
         default="auto",
         help="Language override (default: auto)",
     )
+    parser.add_argument(
+        "--no-follow-includes",
+        action="store_true",
+        help="Do not recursively expand LaTeX \\input/\\include directives",
+    )
     parser.add_argument("--json", action="store_true", help="Output full structured JSON")
     parser.add_argument("--quiet", action="store_true", help="Output compact JSON summary only")
     parser.add_argument(
@@ -1468,8 +1683,30 @@ def main() -> int:
 
     target_file = args.opt_file or args.positional_file
     if target_file:
+        target_path = Path(target_file)
+        if target_path.is_dir():
+            batch = scan_directory(
+                target_path,
+                mode=args.mode,
+                lang=args.lang,
+                follow_includes=not args.no_follow_includes,
+            )
+            if args.json:
+                print(json.dumps(batch, ensure_ascii=False, indent=2))
+            elif args.quiet:
+                print(json.dumps(batch["summary"], ensure_ascii=False))
+            else:
+                print(format_directory_report(batch))
+            if args.fail_on_high and (
+                batch["summary"]["total_high_issues"] > 0
+                or batch["summary"]["total_over_reduction_issues"] > 0
+            ):
+                return 1
+            return 0
         try:
-            raw_text, prose_text, _ = load_document(target_file)
+            raw_text, prose_text, _ = load_document(
+                target_file, follow_includes=not args.no_follow_includes
+            )
         except Exception as exc:
             print(f"Error loading file: {exc}", file=sys.stderr)
             return 2

@@ -79,26 +79,82 @@ def _has_drawing(p_elem: ET.Element) -> bool:
     )
 
 
-def extract_paragraphs(docx_path: Path) -> list[dict[str, Any]]:
-    """Extract 1-indexed top-level body paragraphs and editability metadata."""
+def _iter_document_paragraphs(
+    doc_root: ET.Element,
+    fn_root: ET.Element | None,
+    include_tables: bool = True,
+    include_footnotes: bool = True,
+) -> list[tuple[str, str, ET.Element]]:
+    """
+    Collect (location, target_id, element) for body, table, and footnote paragraphs in order.
+    """
+    targets: list[tuple[str, str, ET.Element]] = []
+    body = doc_root.find(f"{W_NS}body")
+    if body is None:
+        raise ValueError("Invalid word/document.xml (missing w:body).")
+
+    body_p_idx = 0
+    tbl_idx = 0
+    for child in list(body):
+        if child.tag == f"{W_NS}p":
+            body_p_idx += 1
+            targets.append(("body", f"body:p{body_p_idx}", child))
+        elif include_tables and child.tag == f"{W_NS}tbl":
+            tbl_idx += 1
+            for r_idx, tr in enumerate(child.findall(f"{W_NS}tr"), start=1):
+                for c_idx, tc in enumerate(tr.findall(f"{W_NS}tc"), start=1):
+                    for p_idx, p_elem in enumerate(tc.findall(f"{W_NS}p"), start=1):
+                        targets.append(
+                            ("table", f"table:{tbl_idx}:r{r_idx}:c{c_idx}:p{p_idx}", p_elem)
+                        )
+
+    if include_footnotes and fn_root is not None:
+        for fn_elem in fn_root.findall(f"{W_NS}footnote"):
+            fn_type = fn_elem.attrib.get(f"{W_NS}type", "")
+            if fn_type in {"separator", "continuationSeparator"}:
+                continue
+            fn_id = fn_elem.attrib.get(f"{W_NS}id", "0")
+            for p_idx, p_elem in enumerate(fn_elem.findall(f"{W_NS}p"), start=1):
+                targets.append(("footnote", f"footnote:{fn_id}:p{p_idx}", p_elem))
+
+    return targets
+
+
+def extract_paragraphs(
+    docx_path: Path,
+    include_tables: bool = True,
+    include_footnotes: bool = True,
+) -> list[dict[str, Any]]:
+    """Extract 1-indexed body, table, and footnote paragraphs and editability metadata."""
     with zipfile.ZipFile(docx_path, "r") as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError(f"Invalid .docx file (missing word/document.xml): {docx_path}")
         xml_bytes = zf.read("word/document.xml")
+        fn_bytes = (
+            zf.read("word/footnotes.xml")
+            if include_footnotes and "word/footnotes.xml" in zf.namelist()
+            else None
+        )
 
-    root = ET.fromstring(xml_bytes)
-    body = root.find(f"{W_NS}body")
-    if body is None:
-        raise ValueError(f"Invalid word/document.xml (missing w:body): {docx_path}")
+    doc_root = ET.fromstring(xml_bytes)
+    fn_root = ET.fromstring(fn_bytes) if fn_bytes is not None else None
+    targets = _iter_document_paragraphs(
+        doc_root,
+        fn_root,
+        include_tables=include_tables,
+        include_footnotes=include_footnotes,
+    )
 
     items: list[dict[str, Any]] = []
-    for idx, p_elem in enumerate(body.findall(f"{W_NS}p"), start=1):
+    for idx, (location, target_id, p_elem) in enumerate(targets, start=1):
         has_math = _has_math(p_elem)
         has_drawing = _has_drawing(p_elem)
         text = _paragraph_text(p_elem)
         items.append(
             {
                 "index": idx,
+                "location": location,
+                "target_id": target_id,
                 "text": text,
                 "style": _paragraph_style(p_elem),
                 "has_math": has_math,
@@ -109,25 +165,38 @@ def extract_paragraphs(docx_path: Path) -> list[dict[str, Any]]:
     return items
 
 
-def _normalize_patches(raw_patches: Any) -> dict[int, str]:
-    """Accept either {index: text} JSON dict or [{'index': int, 'text': str}, ...] list."""
-    mapping: dict[int, str] = {}
+def _normalize_patches(raw_patches: Any) -> tuple[dict[int, str], dict[str, str]]:
+    """
+    Accept {index: text}, {target_id: text}, or [{'index'|'target_id', 'text'|'after'}, ...].
+    Returns (index_map, target_id_map).
+    """
+    idx_map: dict[int, str] = {}
+    tid_map: dict[str, str] = {}
     if isinstance(raw_patches, dict):
         if "patches" in raw_patches and isinstance(raw_patches["patches"], list):
             return _normalize_patches(raw_patches["patches"])
         for key, val in raw_patches.items():
-            mapping[int(key)] = str(val)
-        return mapping
+            skey = str(key)
+            if skey.isdigit():
+                idx_map[int(skey)] = str(val)
+            else:
+                tid_map[skey] = str(val)
+        return idx_map, tid_map
     if isinstance(raw_patches, list):
         for entry in raw_patches:
-            if not isinstance(entry, dict) or "index" not in entry:
+            if not isinstance(entry, dict):
                 raise ValueError(f"Invalid patch entry: {entry!r}")
             new_text = entry.get("after", entry.get("text"))
             if new_text is None:
                 raise ValueError(f"Patch entry missing 'text'/'after': {entry!r}")
-            mapping[int(entry["index"])] = str(new_text)
-        return mapping
-    raise ValueError("Patches JSON must be a list of {index, text} objects or an {index: text} map.")
+            if "target_id" in entry and entry["target_id"] is not None:
+                tid_map[str(entry["target_id"])] = str(new_text)
+            elif "index" in entry:
+                idx_map[int(entry["index"])] = str(new_text)
+            else:
+                raise ValueError(f"Patch entry missing 'index' or 'target_id': {entry!r}")
+        return idx_map, tid_map
+    raise ValueError("Patches JSON must be a list of {index|target_id, text} objects or a map.")
 
 
 def _make_run(rpr_template: ET.Element | None, text: str, deleted: bool = False) -> ET.Element:
@@ -188,42 +257,61 @@ def apply_patches(
     force_complex: bool = False,
     verify: bool = False,
     mode: str = "auto",
+    include_tables: bool = True,
+    include_footnotes: bool = True,
 ) -> dict[str, Any]:
     """
-    Apply paragraph patches to input_docx and write output_docx losslessly.
-    Every zip entry other than word/document.xml is copied byte-for-byte untouched.
+    Apply paragraph patches (body, tables, and footnotes) to input_docx losslessly.
+    Every untouched zip entry outside modified XML parts is copied byte-for-byte.
     """
-    patch_map = _normalize_patches(patches)
+    idx_map, tid_map = _normalize_patches(patches)
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     with zipfile.ZipFile(input_docx, "r") as zin:
         if "word/document.xml" not in zin.namelist():
             raise ValueError(f"Invalid .docx file (missing word/document.xml): {input_docx}")
-        raw_xml = zin.read("word/document.xml")
+        raw_doc_xml = zin.read("word/document.xml")
+        raw_fn_xml = (
+            zin.read("word/footnotes.xml")
+            if include_footnotes and "word/footnotes.xml" in zin.namelist()
+            else None
+        )
         members = [(info, zin.read(info.filename)) for info in zin.infolist()]
 
-    root = ET.fromstring(raw_xml)
-    body = root.find(f"{W_NS}body")
-    if body is None:
-        raise ValueError("Invalid word/document.xml (missing w:body).")
+    doc_root = ET.fromstring(raw_doc_xml)
+    fn_root = ET.fromstring(raw_fn_xml) if raw_fn_xml is not None else None
+    targets = _iter_document_paragraphs(
+        doc_root,
+        fn_root,
+        include_tables=include_tables,
+        include_footnotes=include_footnotes,
+    )
 
-    paragraphs = body.findall(f"{W_NS}p")
     applied: list[int] = []
+    applied_targets: list[str] = []
     skipped_complex: list[int] = []
     skipped_unchanged: list[int] = []
-    missing_indices: list[int] = []
     orig_texts: list[str] = []
     new_texts: list[str] = []
+    matched_tids: set[str] = set()
+    doc_modified = False
+    fn_modified = False
     rev_id = 1
 
-    for idx, p_elem in enumerate(paragraphs, start=1):
+    for idx, (location, target_id, p_elem) in enumerate(targets, start=1):
         old_text = _paragraph_text(p_elem)
         orig_texts.append(old_text)
-        if idx not in patch_map:
+        candidate: str | None = None
+        if target_id in tid_map:
+            candidate = tid_map[target_id]
+            matched_tids.add(target_id)
+        elif idx in idx_map:
+            candidate = idx_map[idx]
+
+        if candidate is None:
             new_texts.append(old_text)
             continue
 
-        candidate = patch_map[idx]
         if candidate == old_text:
             skipped_unchanged.append(idx)
             new_texts.append(old_text)
@@ -243,18 +331,34 @@ def apply_patches(
             rev_id=rev_id,
         )
         applied.append(idx)
+        applied_targets.append(target_id)
+        if location == "footnote":
+            fn_modified = True
+        else:
+            doc_modified = True
         new_texts.append(candidate)
 
-    for idx in sorted(patch_map):
-        if idx < 1 or idx > len(paragraphs):
-            missing_indices.append(idx)
+    missing_indices = [idx for idx in sorted(idx_map) if idx < 1 or idx > len(targets)]
+    missing_target_ids = sorted(set(tid_map) - matched_tids)
 
-    updated_xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    updated_doc_xml = (
+        ET.tostring(doc_root, encoding="utf-8", xml_declaration=True)
+        if doc_modified
+        else raw_doc_xml
+    )
+    updated_fn_xml = (
+        ET.tostring(fn_root, encoding="utf-8", xml_declaration=True)
+        if (fn_modified and fn_root is not None)
+        else raw_fn_xml
+    )
+
     output_docx.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output_docx, "w", compression=zipfile.ZIP_DEFLATED) as zout:
         for info, data in members:
-            if info.filename == "word/document.xml":
-                zout.writestr(info, updated_xml)
+            if info.filename == "word/document.xml" and doc_modified:
+                zout.writestr(info, updated_doc_xml)
+            elif info.filename == "word/footnotes.xml" and fn_modified and updated_fn_xml is not None:
+                zout.writestr(info, updated_fn_xml)
             else:
                 zout.writestr(info, data)
 
@@ -264,9 +368,11 @@ def apply_patches(
         "track_changes": track_changes,
         "author": author,
         "applied_paragraphs": applied,
+        "applied_targets": applied_targets,
         "skipped_complex_paragraphs": skipped_complex,
         "skipped_unchanged_paragraphs": skipped_unchanged,
         "missing_indices": missing_indices,
+        "missing_target_ids": missing_target_ids,
     }
 
     if verify:
@@ -291,19 +397,23 @@ def main() -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ext = sub.add_parser("extract", help="Extract paragraph list and editability metadata to JSON.")
+    p_ext = sub.add_parser("extract", help="Extract paragraph list (body, tables, footnotes) to JSON.")
     p_ext.add_argument("input_docx", help="Input .docx path")
     p_ext.add_argument("-o", "--output", help="Optional output JSON path (defaults to stdout)")
+    p_ext.add_argument("--no-tables", action="store_true", help="Exclude <w:tbl> table cell paragraphs")
+    p_ext.add_argument("--no-footnotes", action="store_true", help="Exclude word/footnotes.xml paragraphs")
 
     p_app = sub.add_parser("apply", help="Apply paragraph patches to a .docx file.")
     p_app.add_argument("input_docx", help="Input .docx path")
-    p_app.add_argument("patches_json", help="JSON file mapping paragraph index -> rewritten text")
+    p_app.add_argument("patches_json", help="JSON file mapping index/target_id -> rewritten text")
     p_app.add_argument("-o", "--output", required=True, help="Output .docx path")
     tc_group = p_app.add_mutually_exclusive_group()
     tc_group.add_argument("--track-changes", action="store_true", default=True, help="Emit Word Track Changes (<w:ins>/<w:del>) (default)")
     tc_group.add_argument("--no-track-changes", action="store_false", dest="track_changes", help="Overwrite paragraph text directly without revision markup")
     p_app.add_argument("--author", default="DeAI", help="Author attribute for Word Track Changes revisions")
     p_app.add_argument("--force-complex", action="store_true", help="Allow patching paragraphs containing math or drawings")
+    p_app.add_argument("--no-tables", action="store_true", help="Exclude <w:tbl> table cell paragraphs")
+    p_app.add_argument("--no-footnotes", action="store_true", help="Exclude word/footnotes.xml paragraphs")
     p_app.add_argument("--verify", action="store_true", help="Run verify_rewrite checks across patched document")
     p_app.add_argument("--mode", choices=["auto", "academic", "technical", "general"], default="auto")
 
@@ -311,7 +421,11 @@ def main() -> int:
 
     try:
         if args.command == "extract":
-            items = extract_paragraphs(Path(args.input_docx))
+            items = extract_paragraphs(
+                Path(args.input_docx),
+                include_tables=not args.no_tables,
+                include_footnotes=not args.no_footnotes,
+            )
             payload = json.dumps(items, ensure_ascii=False, indent=2)
             if args.output:
                 out_path = Path(args.output)
@@ -333,6 +447,8 @@ def main() -> int:
                 force_complex=args.force_complex,
                 verify=args.verify,
                 mode=args.mode,
+                include_tables=not args.no_tables,
+                include_footnotes=not args.no_footnotes,
             )
             print(json.dumps(summary, ensure_ascii=False, indent=2))
             if args.verify and not summary["verification"]["passed"]:
